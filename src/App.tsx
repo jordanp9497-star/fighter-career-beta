@@ -66,7 +66,7 @@ const screenDetails: Record<Exclude<Screen, 'home' | 'career'>, { step: number; 
   },
   identity: {
     step: 2,
-    title: 'Comment s’appelle votre fighter ?',
+    title: 'Comment s’appelle votre combattant ?',
     subtitle: 'Choisissez librement son prénom et son nom, ou générez une identité cohérente avec son pays d’origine.',
   },
   style: {
@@ -306,8 +306,8 @@ function App() {
     const creatorMessage = language === 'en'
       ? "Hello, I'm Jordan. I'm 32 years old, an independent creator and a lifelong MMA fan. I developed this game on my own, using my imagination and my tools. AI was, of course, a major help, but the idea is to recreate the rise of a fighter with as much diversity as reality allows and as many possible paths as we can imagine. I hope you enjoy it! Please remember that this is not the final version yet: improvements and new narrative arcs are added every day. Enjoy!"
       : language === 'es'
-        ? 'Hola, soy Jordan. Tengo 32 años, soy creador independiente y un apasionado del MMA. He desarrollado este juego por mi cuenta, con mi imaginación y mis herramientas. Por supuesto, la IA me ha ayudado mucho, pero la idea es reproducir la carrera ascendente de un fighter con tanta diversidad como permita la realidad y tantos caminos posibles como podamos imaginar. ¡Espero que lo disfrutéis! Tened en cuenta que esta todavía no es la versión final: cada día se añaden mejoras y nuevos arcos narrativos. ¡Enjoy!'
-        : "Hello, moi c'est Jordan, j'ai 32 ans, je suis créateur indépendant et passionné de MMA. Ce jeu, je l'ai développé seul avec mon imagination et mes outils. Bien entendu, l'IA m'a beaucoup aidé, mais l'idée est de pouvoir reproduire la carrière d'un fighter montant, avec autant de diversité que la réalité le permet et autant de chemins possibles. J'espère que vous apprécierez ! Sachez que la version n'est pas encore finale : des améliorations sont apportées tous les jours, ainsi que de nouveaux arcs narratifs. Enjoy !"
+        ? 'Hola, soy Jordan. Tengo 32 años, soy creador independiente y un apasionado del MMA. He desarrollado este juego por mi cuenta, con mi imaginación y mis herramientas. Por supuesto, la IA me ha ayudado mucho, pero la idea es reproducir el ascenso de un luchador con tanta diversidad como permita la realidad y tantos caminos posibles como podamos imaginar. ¡Espero que lo disfrutéis! Tened en cuenta que esta todavía no es la versión final: cada día se añaden mejoras y nuevos arcos narrativos. ¡A disfrutar!'
+        : "Bonjour, moi, c’est Jordan. J’ai 32 ans, je suis créateur indépendant et passionné de MMA. J’ai développé ce jeu seul, avec mon imagination et mes outils. Bien entendu, l’IA m’a beaucoup aidé. Mon objectif est de reproduire l’ascension d’un combattant avec toute la diversité, les choix et les trajectoires que permet la réalité. J’espère que vous prendrez plaisir à y jouer ! Cette version est encore en développement : des améliorations et de nouveaux arcs narratifs sont ajoutés chaque jour. Bonne carrière !"
     return (
       <main className="home" style={{ '--home-scene': `url(${cageMmaVictoire})` } as CSSProperties}>
         <LanguageSwitcher requiresCareerReset={savedCareerAvailable} onResetCareer={resetCareerForLanguageChange} />
@@ -360,7 +360,7 @@ function App() {
                       <em role="cell">{legend.score}</em>
                     </>
                   ) : (
-                    <span className="legend-vacant" role="cell"><strong>Place à conquérir</strong><small>Terminez une carrière pour inscrire votre fighter.</small></span>
+                    <span className="legend-vacant" role="cell"><strong>Place à conquérir</strong><small>Terminez une carrière pour inscrire votre combattant.</small></span>
                   )}
                 </div>
               )
@@ -421,7 +421,7 @@ function App() {
 
       <div className="career-content">
         <div className="progress-row" aria-label={`Étape ${details.step} sur ${creationStepCount}`}>
-          <span>CRÉATION DU FIGHTER</span>
+          <span>CRÉATION DU COMBATTANT</span>
           <span>{details.step} / {creationStepCount}</span>
         </div>
         <div className="progress-track" aria-hidden="true">
@@ -452,7 +452,7 @@ function App() {
           <form className="fighter-name-setup" onSubmit={(event) => { event.preventDefault(); confirmFighterName() }}>
             <div className="fighter-name-preview">
               <CountryFlag countryId={selections.country.id} countryName={selections.country.title} className="fighter-name-flag" />
-              <span>IDENTITÉ DU FIGHTER</span>
+              <span>IDENTITÉ DU COMBATTANT</span>
               <strong>{identity.firstName.trim() || 'Prénom'} {identity.lastName.trim() || 'Nom'}</strong>
               <small>{identity.city} · {selections.country.title}</small>
             </div>
@@ -466,8 +466,8 @@ function App() {
                   maxLength={32}
                   autoComplete="given-name"
                   autoFocus
-                  placeholder="Prénom du fighter"
-                  aria-label="Prénom du fighter"
+                  placeholder="Prénom du combattant"
+                  aria-label="Prénom du combattant"
                 />
               </label>
               <label>
@@ -478,8 +478,8 @@ function App() {
                   onChange={(event) => updateFighterName('lastName', event.target.value)}
                   maxLength={32}
                   autoComplete="family-name"
-                  placeholder="Nom du fighter"
-                  aria-label="Nom du fighter"
+                  placeholder="Nom du combattant"
+                  aria-label="Nom du combattant"
                 />
               </label>
             </div>
@@ -600,7 +600,7 @@ function FighterBanner({ identity, selections }: { identity: FighterIdentity; se
   ].filter(Boolean) as ChoiceItem[]
 
   return (
-    <aside className="fighter-banner" aria-label="Résumé du fighter">
+    <aside className="fighter-banner" aria-label="Résumé du combattant">
       <div className="fighter-identity">
         {selections.country ? (
           <CountryFlag countryId={selections.country.id} countryName={selections.country.title} className="fighter-avatar" />
@@ -731,7 +731,7 @@ function CareerSummary({
       </div>
 
       <div className="personality-summary-card">
-        <div><span>PERSONNALITÉ DU FIGHTER</span><strong>{personalityProfile.title}</strong><small>Tendance secondaire : {personalityProfile.secondary}</small></div>
+        <div><span>PERSONNALITÉ DU COMBATTANT</span><strong>{personalityProfile.title}</strong><small>Tendance secondaire : {personalityProfile.secondary}</small></div>
         <div>
           {(Object.keys(personality) as PersonalityKey[]).map((key) => <span key={key}><small>{personalityLabels[key]}</small><b>{Math.round(personality[key])}</b></span>)}
         </div>
@@ -762,7 +762,7 @@ function CareerSummary({
       <button className="primary-button" type="button" onClick={onBegin}>
         Commencer la carrière
       </button>
-      <button className="restart-button" type="button" onClick={onRestart}>Créer un autre fighter</button>
+      <button className="restart-button" type="button" onClick={onRestart}>Créer un autre combattant</button>
     </section>
   )
 }

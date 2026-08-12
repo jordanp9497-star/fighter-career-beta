@@ -26,7 +26,7 @@ import { getLuxuryExpenseAmount, getPassiveInvestmentAnnualReturn, getSpendingPr
 import { derivePersonalityBadges, evolvePersonality, getCareerIdentityModifiers, getPersonalityArchetype, getPersonalityBadgeImpact, getReactionFit, MAX_ACTIVE_PERSONALITY_BADGES, personalityLabels, type NarrativeReaction, type PersonalityKey, type PersonalityScores } from './fighterPersonality'
 import { formatFighterName, pickFighterNickname } from './fighterNicknames'
 import { saveLegendLeaderboardEntry } from './legendLeaderboard'
-import { formatFollowerCount, getFollowerCount } from './followers'
+import { formatFollowerCount, getDecisionFollowerDelta, getFightFollowerDelta, getFollowerCount } from './followers'
 
 const progressSaveKey = 'fighter-career-progress-v2'
 
@@ -294,6 +294,7 @@ interface LeagueContract {
   wins: number
   losses: number
   purseMultiplier: number
+  entryPath?: 'street-probation'
 }
 
 interface ContractOffer {
@@ -310,6 +311,7 @@ interface ContractOffer {
   alternativeFights?: 5
   alternativePurseMultiplier?: number
   alternativePursePerFight?: number
+  entryPath?: 'street-probation'
 }
 
 type NightclubChoice = 'control' | 'pressure' | 'finish'
@@ -421,6 +423,7 @@ interface CareerProgress {
   injuryHistory?: FighterInjury[]
   lastInjuryMonth?: number
   mediaBuzz?: number
+  followers?: number
   coachingArc?: CoachingArc
   stageIndex: number
   hostCountryId?: string | null
@@ -626,14 +629,14 @@ function clamp(value: number, minimum = 0, maximum = 100) {
 
 function getFightCadence(stageIndex: number, privateRank: number | null, utcRank: number | null = null, gflRank: number | null = null, age = 30): FightCadence {
   if (stageIndex === 0) return { label: 'Amateur affamé', minMonthsBetweenFights: 3, maxFightsPer12Months: 4, readinessMultiplier: 2.3, postFightReadiness: 48, postFightFatigue: 16, description: 'Un jeune amateur accumule de l’expérience avec un combat environ tous les trois mois.' }
-  if (stageIndex === 1) return { label: 'Amateur actif', minMonthsBetweenFights: 3, maxFightsPer12Months: 4, readinessMultiplier: 2, postFightReadiness: 43, postFightFatigue: 18, description: 'Le niveau monte, mais le fighter reste très actif sur les circuits régionaux.' }
+  if (stageIndex === 1) return { label: 'Amateur actif', minMonthsBetweenFights: 3, maxFightsPer12Months: 4, readinessMultiplier: 2, postFightReadiness: 43, postFightFatigue: 18, description: 'Le niveau monte, mais le combattant reste très actif sur les circuits régionaux.' }
   if (stageIndex === 2) return { label: 'Amateur national', minMonthsBetweenFights: 4, maxFightsPer12Months: 3, readinessMultiplier: 1.65, postFightReadiness: 36, postFightFatigue: 20, description: 'Les oppositions nationales exigent environ quatre mois entre deux combats.' }
   const veteranDelay = age >= 39 ? 3 : age >= 36 ? 2 : age >= 33 ? 1 : 0
   if (stageIndex === 3) return { label: 'Professionnel en construction', minMonthsBetweenFights: 5 + veteranDelay, maxFightsPer12Months: age >= 36 ? 2 : 3, readinessMultiplier: 1.25, postFightReadiness: 32, postFightFatigue: 22, description: age >= 36 ? 'Le corps impose désormais deux camps complets par an.' : 'Deux à trois combats professionnels par an, avec un camp complet pour chacun.' }
   if (stageIndex === 4 && privateRank && privateRank <= 5) return { label: `Prétendant classé #${privateRank}`, minMonthsBetweenFights: (privateRank === 1 ? 7 : 6) + (age >= 39 ? 3 : age >= 36 ? 2 : age >= 33 ? 1 : 0), maxFightsPer12Months: age >= 38 ? 1 : 2, readinessMultiplier: 1.2, postFightReadiness: 30, postFightFatigue: 26, description: 'Dans le Top 5, chaque opposition engage la carrière : une à deux sorties annuelles.' }
   if (stageIndex === 4) return { label: privateRank ? `Classé #${privateRank}` : 'Professionnel non classé', minMonthsBetweenFights: 5 + veteranDelay, maxFightsPer12Months: age >= 36 ? 2 : 3, readinessMultiplier: 1.35, postFightReadiness: 32, postFightFatigue: 24, description: age >= 36 ? 'Le vétéran sélectionne deux oppositions utiles par an.' : 'La ligue peut proposer deux à trois combats par an avant l’entrée dans le Top 5.' }
-  if (stageIndex === 5) return { label: gflRank ? `Fighter GFL classé #${gflRank}` : 'Fighter GFL non classé', minMonthsBetweenFights: (gflRank && gflRank <= 5 ? 6 : 5) + veteranDelay, maxFightsPer12Months: gflRank && gflRank <= 5 || age >= 36 ? 2 : 3, readinessMultiplier: 1, postFightReadiness: 28, postFightFatigue: 27, description: 'En GFL, le volume diminue avec l’âge et le classement : chaque opposition doit faire progresser le contrat ou la route vers la ceinture.' }
-  if (stageIndex === 6) return { label: utcRank ? `Fighter UTC classé #${utcRank}` : 'Fighter UTC non classé', minMonthsBetweenFights: (utcRank && utcRank <= 5 ? 7 : 6) + veteranDelay, maxFightsPer12Months: 2, readinessMultiplier: .9, postFightReadiness: 28, postFightFatigue: 30, description: 'À l’UTC, deux grandes oppositions annuelles constituent déjà un calendrier complet ; le classement et l’âge allongent encore les camps.' }
+  if (stageIndex === 5) return { label: gflRank ? `Combattant GFL classé nº ${gflRank}` : 'Combattant GFL non classé', minMonthsBetweenFights: (gflRank && gflRank <= 5 ? 6 : 5) + veteranDelay, maxFightsPer12Months: gflRank && gflRank <= 5 || age >= 36 ? 2 : 3, readinessMultiplier: 1, postFightReadiness: 28, postFightFatigue: 27, description: 'En GFL, le rythme diminue avec l’âge et le classement : chaque combat doit rapprocher le combattant d’un meilleur contrat ou de la ceinture.' }
+  if (stageIndex === 6) return { label: utcRank ? `Combattant UTC classé nº ${utcRank}` : 'Combattant UTC non classé', minMonthsBetweenFights: (utcRank && utcRank <= 5 ? 7 : 6) + veteranDelay, maxFightsPer12Months: 2, readinessMultiplier: .9, postFightReadiness: 28, postFightFatigue: 30, description: 'À l’UTC, deux grandes oppositions par an constituent déjà une saison complète. Le classement et l’âge peuvent encore espacer les combats.' }
   if (stageIndex === 7) return { label: 'Prétendant au titre', minMonthsBetweenFights: age < 34 ? 6 : age < 38 ? 8 : 10, maxFightsPer12Months: age < 38 ? 2 : 1, readinessMultiplier: .85, postFightReadiness: 26, postFightFatigue: 33, description: 'Une chance mondiale exige une préparation longue ; après 38 ans, un seul rendez-vous majeur peut occuper l’année.' }
   const championDelay = age < 34 ? 6 : age < 38 ? 8 : 10
   return { label: 'Champion UTC', minMonthsBetweenFights: championDelay, maxFightsPer12Months: age < 38 ? 2 : 1, readinessMultiplier: .95, postFightReadiness: 25, postFightFatigue: 35, description: age < 38 ? 'Le champion peut défendre deux fois par an dans son prime, avec de vrais camps entre les dates.' : 'Après 38 ans, le règne ralentit à une grande défense annuelle.' }
@@ -1020,6 +1023,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
         injuryHistory: parsed.injuryHistory ?? [],
         lastInjuryMonth: parsed.lastInjuryMonth ?? -999,
         mediaBuzz: parsed.mediaBuzz ?? 0,
+        followers: parsed.followers ?? getFollowerCount(parsed.traits.notoriety),
         campLoad: parsed.campLoad ?? 0,
         fightCampPreparation: {
           takedownDefense: parsed.fightCampPreparation?.takedownDefense ?? 0,
@@ -1108,6 +1112,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     injuryHistory: [],
     lastInjuryMonth: -999,
     mediaBuzz: 0,
+    followers: getFollowerCount(initialTraits.notoriety),
     coachingArc: { status: 'not-started', step: 0 },
     stageIndex: 0,
     hostCountryId: null,
@@ -1135,7 +1140,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
   }
 }
 
-function getDomains(traits: TraitScores) {
+export function getDomains(traits: TraitScores) {
   return {
     striking: Math.round((traits.technique * 2 + traits.athleticism + traits.defense) / 4),
     wrestling: Math.round((traits.grappling * 2 + traits.athleticism + traits.discipline) / 4),
@@ -1145,7 +1150,7 @@ function getDomains(traits: TraitScores) {
   }
 }
 
-function getOverall(traits: TraitScores) {
+export function getOverall(traits: TraitScores) {
   const domains = getDomains(traits)
   return Math.round((domains.striking + domains.wrestling + domains.ground + domains.defense + domains.cardio) / 5)
 }
@@ -1236,11 +1241,11 @@ function createBmfOpponent(seed: number, opponentHistory: string[]): OpponentPro
 }
 
 function getFightPayTerm(amount: number) {
-  return amount >= cashPrizeThreshold ? 'cash prize' : 'salaire de combat'
+  return amount >= cashPrizeThreshold ? 'cashprize' : 'salaire de combat'
 }
 
 function getGuaranteedFightPayLabel(amount: number) {
-  return amount >= cashPrizeThreshold ? 'Cash prize garanti' : 'Salaire garanti'
+  return amount >= cashPrizeThreshold ? 'Cashprize garanti' : 'Salaire garanti'
 }
 
 function formatGuaranteedFightPay(amount: number) {
@@ -1273,7 +1278,7 @@ function getStarLabel(tier: number) {
   if (tier >= 3) return 'Superstar mondiale'
   if (tier === 2) return 'Vie de star internationale'
   if (tier === 1) return 'Célébrité montante'
-  return 'Vie simple de jeune fighter'
+  return 'Vie simple de jeune combattant'
 }
 
 function getLifestyleQuestion(tier: number, stageIndex: number): CampQuestion {
@@ -1307,7 +1312,7 @@ function getLifestyleQuestion(tier: number, stageIndex: number): CampQuestion {
     return {
       category: 'Lifestyle',
       title: 'Les privilèges de la célébrité montante',
-      prompt: 'Le fighter est reconnu dans la rue et gagne enfin correctement sa vie. Comment gère-t-il ce nouveau statut ?',
+      prompt: 'Le combattant est désormais reconnu dans la rue et gagne correctement sa vie. Comment gère-t-il ce nouveau statut ?',
       choices: [
         { id: 'life-apartment', title: 'Améliorer son cadre de vie', detail: `Dépenser ${formatMoney(price(1_200))} pour un logement plus calme et mieux récupérer.`, effects: { composure: 2, confidence: 1 }, fatigue: -10, readiness: 8, money: -price(1_200), asset: 'Appartement confortable', lifestyle: 1, reaction: 'professionalism' },
         { id: 'life-gala', title: 'Accepter les galas et les invitations VIP', detail: 'Profiter de la célébrité montante et rencontrer les sponsors.', effects: { notoriety: 4, popularity: 3, discipline: -1 }, fatigue: 10, readiness: 3, lifestyle: 1, reaction: 'showmanship' },
@@ -1317,8 +1322,8 @@ function getLifestyleQuestion(tier: number, stageIndex: number): CampQuestion {
   }
   return {
     category: 'Lifestyle',
-    title: 'Le quotidien d’un jeune fighter reste fragile',
-    prompt: 'Le fighter vit encore simplement. Ses revenus peuvent soulager sa vie, aider ses proches ou être entièrement consacrés au MMA.',
+    title: 'Le quotidien d’un jeune combattant reste fragile',
+    prompt: 'Le combattant vit encore modestement. Ses revenus peuvent améliorer son quotidien, aider ses proches ou financer entièrement sa progression en MMA.',
     choices: [
       { id: 'life-family', title: 'Aider financièrement les proches', detail: `Donner ${formatMoney(price(180))} et conserver les pieds sur terre.`, effects: { resilience: 2, composure: 1, popularity: 1 }, fatigue: -3, readiness: 5, money: -price(180), reaction: 'loyalty' },
       { id: 'life-gym', title: 'Tout remettre dans le prochain camp', detail: `Dépenser ${formatMoney(price(220))} pour progresser plus vite.`, effects: { technique: 1, discipline: 1 }, fatigue: 4, readiness: 12, money: -price(220), asset: 'Camp renforcé', reaction: 'ambition' },
@@ -1329,11 +1334,11 @@ function getLifestyleQuestion(tier: number, stageIndex: number): CampQuestion {
 
 function getSpecialEventQuestion(notoriety: number, stageIndex: number): CampQuestion {
   const exposure = notoriety >= 85
-    ? { title: 'Une émission mondiale veut faire de vous sa tête d’affiche', prompt: 'Un entretien diffusé dans le monde entier peut transformer le fighter en icône, mais chaque phrase sera reprise et disséquée.', label: 'émission mondiale', reach: 8, pressure: 17, fee: 250_000 }
+    ? { title: 'Une émission mondiale veut faire de vous sa tête d’affiche', prompt: 'Un entretien diffusé dans le monde entier peut transformer le combattant en icône, mais chacune de ses phrases sera reprise et analysée.', label: 'émission mondiale', reach: 8, pressure: 17, fee: 250_000 }
     : notoriety >= 65
       ? { title: 'Le grand plateau télévisé du samedi soir', prompt: 'La télévision nationale propose un long portrait en direct. Cette exposition dépasse désormais largement le public du MMA.', label: 'plateau télévisé national', reach: 6, pressure: 13, fee: 35_000 }
       : notoriety >= 40
-        ? { title: 'Le plus gros podcast YouTube de combat vous invite', prompt: 'Deux heures sans montage peuvent humaniser le fighter, révéler sa personnalité ou déclencher une polémique virale.', label: 'podcast YouTube majeur', reach: 5, pressure: 10, fee: 8_000 }
+        ? { title: 'Le plus grand podcast consacré aux sports de combat vous invite', prompt: 'Deux heures sans montage peuvent révéler la personnalité du combattant au public, mais aussi déclencher une polémique virale.', label: 'podcast majeur', reach: 5, pressure: 10, fee: 8_000 }
         : notoriety >= 20
           ? { title: 'La conférence de presse commence à attirer les médias', prompt: 'Les journalistes ne viennent plus seulement pour le résultat : ils attendent maintenant une personnalité et une histoire.', label: 'conférence de presse nationale', reach: 4, pressure: 8, fee: 2_000 }
           : { title: 'Un média local veut raconter vos débuts', prompt: 'L’audience reste modeste, mais cette première exposition peut poser les bases de votre image publique.', label: 'interview locale', reach: 2, pressure: 4, fee: 200 }
@@ -1389,24 +1394,24 @@ interface CountryNarrativeSpec {
 
 const countryNarrativeEvents: Record<string, CountryNarrativeSpec> = {
   france: { title: 'La nuit des sports de combat à Paris', prompt: 'Un ancien champion de judo organise un entraînement fermé avec lutteurs, judokas et combattants MMA devant quelques journalistes.', immersiveChoice: 'Monter sur chaque tapis sans choisir ses partenaires', measuredChoice: 'Observer puis travailler avec deux spécialistes', focus: 'sport' },
-  usa: { title: 'Le yacht d’une star du cinéma à Miami', prompt: 'Un acteur passionné de MMA invite le fighter à une soirée filmée sur son yacht. Sponsors, producteurs et athlètes célèbres seront présents.', immersiveChoice: 'Devenir le centre de la soirée', measuredChoice: 'Passer une heure à nouer des contacts utiles', focus: 'exposure' },
+  usa: { title: 'Le yacht d’une star du cinéma à Miami', prompt: 'Un acteur passionné de MMA invite le combattant à une soirée filmée sur son yacht. Sponsors, producteurs et athlètes célèbres seront présents.', immersiveChoice: 'Devenir le centre de la soirée', measuredChoice: 'Passer une heure à nouer des contacts utiles', focus: 'exposure' },
   brazil: { title: 'Un open mat dans une académie de Rio', prompt: 'Une légende du jiu-jitsu ouvre exceptionnellement son académie. Les rounds sont durs et tout le quartier vient regarder.', immersiveChoice: 'Accepter tous les rounds proposés', measuredChoice: 'Choisir les partenaires qui corrigent une faiblesse', focus: 'sport' },
   thailand: { title: 'Le camp à l’aube dans un temple du Nord', prompt: 'Un maître de muay thaï propose une semaine de travail spartiate entre course, clinch et bénédiction traditionnelle.', immersiveChoice: 'Suivre le rituel et le camp sans aménagement', measuredChoice: 'Participer au bloc technique seulement', focus: 'sport' },
   japan: { title: 'Le dojo ferme ses portes après minuit', prompt: 'Un pionnier du MMA japonais invite quelques combattants à une session secrète consacrée aux transitions et au sang-froid.', immersiveChoice: 'Rester jusqu’au dernier round', measuredChoice: 'Travailler uniquement les transitions prioritaires', focus: 'sport' },
   mexico: { title: 'Le camp de boxe en altitude', prompt: 'Un champion de boxe de Mexico propose dix jours de sparring en altitude. La presse locale veut suivre l’expérience.', immersiveChoice: 'Vivre le camp comme un boxeur professionnel', measuredChoice: 'Limiter les rounds et travailler les déplacements', focus: 'sport' },
-  uk: { title: 'Une série documentaire suit le gym', prompt: 'Une plateforme britannique veut filmer les coulisses du camp et présenter le fighter comme le nouveau visage du MMA national.', immersiveChoice: 'Ouvrir totalement les portes du camp', measuredChoice: 'Négocier seulement deux journées de tournage', focus: 'exposure' },
+  uk: { title: 'Une série documentaire suit la salle', prompt: 'Une plateforme britannique veut filmer les coulisses du camp et présenter le combattant comme le nouveau visage du MMA national.', immersiveChoice: 'Ouvrir totalement les portes du camp', measuredChoice: 'Négocier seulement deux journées de tournage', focus: 'exposure' },
   germany: { title: 'Le laboratoire de performance de Cologne', prompt: 'Un institut propose une batterie de tests biomécaniques puis un plan physique expérimental adapté au MMA.', immersiveChoice: 'Suivre le protocole complet', measuredChoice: 'Ne conserver que les données utiles au staff', focus: 'sport' },
   spain: { title: 'Le camp méditerranéen de Valence', prompt: 'Un entraîneur organise un bloc en plein air entre plage, lutte et récupération. Des sportifs espagnols connus passeront au camp.', immersiveChoice: 'Participer à toutes les sessions publiques', measuredChoice: 'Garder le camp discret et ciblé', focus: 'sport' },
-  italy: { title: 'La démonstration dans l’arène de Vérone', prompt: 'Un gala caritatif veut mettre le fighter en vedette lors d’une démonstration spectaculaire devant les médias nationaux.', immersiveChoice: 'Jouer pleinement le gladiateur moderne', measuredChoice: 'Participer sans transformer l’événement en show', focus: 'exposure' },
+  italy: { title: 'La démonstration dans l’arène de Vérone', prompt: 'Un gala caritatif veut mettre le combattant en vedette lors d’une démonstration spectaculaire devant les médias nationaux.', immersiveChoice: 'Jouer pleinement le gladiateur moderne', measuredChoice: 'Participer sans transformer l’événement en spectacle', focus: 'exposure' },
   netherlands: { title: 'Le gauntlet des kickboxeurs de Rotterdam', prompt: 'Une grande salle néerlandaise propose une soirée de sparring où les partenaires frais se relaient à chaque round.', immersiveChoice: 'Accepter le gauntlet complet', measuredChoice: 'Faire trois rounds avec des profils choisis', focus: 'sport' },
   portugal: { title: 'Les escaliers de l’Algarve', prompt: 'Un vétéran du combat organise un camp sur les falaises : cardio, lutte au sable et longues discussions tactiques.', immersiveChoice: 'Suivre toute la semaine au rythme du vétéran', measuredChoice: 'Conserver uniquement le travail tactique', focus: 'sport' },
   belgium: { title: 'La tournée des salles du Benelux', prompt: 'Trois clubs de Bruxelles, Anvers et Rotterdam proposent un mini-camp itinérant face à des styles très différents.', immersiveChoice: 'Faire les trois salles en cinq jours', measuredChoice: 'Choisir la salle la plus utile au prochain combat', focus: 'sport' },
-  ireland: { title: 'Le talk-show en direct de Dublin', prompt: 'Une émission populaire veut raconter le parcours du fighter devant un public bruyant qui attend autant de franchise que de spectacle.', immersiveChoice: 'Prendre le micro et faire lever la salle', measuredChoice: 'Raconter le parcours sans provoquer de rival', focus: 'exposure' },
-  poland: { title: 'Le camp d’hiver de Zakopane', prompt: 'Une équipe de lutteurs invite le fighter dans les montagnes pour un bloc physique sous la neige et des rounds sans confort.', immersiveChoice: 'Accepter la semaine spartiate', measuredChoice: 'Faire le bloc lutte et rentrer avant l’usure', focus: 'sport' },
+  ireland: { title: 'L’émission en direct de Dublin', prompt: 'Une émission populaire veut raconter le parcours du combattant devant un public passionné qui attend autant de franchise que de spectacle.', immersiveChoice: 'Prendre le micro et faire lever la salle', measuredChoice: 'Raconter son parcours sans provoquer de rival', focus: 'exposure' },
+  poland: { title: 'Le camp d’hiver de Zakopane', prompt: 'Une équipe de lutteurs invite le combattant dans les montagnes pour un bloc physique sous la neige et des séances sans aucun confort.', immersiveChoice: 'Accepter la semaine spartiate', measuredChoice: 'Suivre le bloc de lutte et rentrer avant l’épuisement', focus: 'sport' },
   croatia: { title: 'Le camp isolé sur une île adriatique', prompt: 'Un ancien champion propose un camp sans distractions : bateau à l’aube, lutte et analyse vidéo jusqu’au soir.', immersiveChoice: 'Couper totalement avec le monde extérieur', measuredChoice: 'Garder deux jours de récupération', focus: 'sport' },
   switzerland: { title: 'La clinique d’altitude dans les Alpes', prompt: 'Une clinique sportive haut de gamme propose un suivi complet, très coûteux, avec récupération et tests d’endurance.', immersiveChoice: 'Acheter le programme premium', measuredChoice: 'Choisir seulement le bilan et la récupération', focus: 'sport' },
   china: { title: 'La démonstration sur une section de la Grande Muraille', prompt: 'Une marque sportive prépare une campagne nationale associant arts martiaux traditionnels et MMA moderne.', immersiveChoice: 'Devenir le visage de la campagne', measuredChoice: 'Participer à la démonstration sans exclusivité', focus: 'exposure' },
-  russia: { title: 'Le stage de lutte dans les montagnes du Daghestan', prompt: 'Un clan de lutteurs accueille le fighter dans un camp reculé. Au programme : montées en montagne, lutte quotidienne et, selon le coach, un ours beaucoup trop curieux.', immersiveChoice: 'Suivre les montagnards… et garder un œil sur l’ours', measuredChoice: 'Faire le bloc lutte sans les défis folkloriques', focus: 'sport' },
+  russia: { title: 'Le stage de lutte dans les montagnes du Daghestan', prompt: 'Un clan de lutteurs accueille le combattant dans un camp isolé. Au programme : ascensions en montagne, lutte quotidienne et, selon l’entraîneur, un ours beaucoup trop curieux.', immersiveChoice: 'Suivre les montagnards… et garder un œil sur l’ours', measuredChoice: 'Suivre le bloc de lutte sans les défis folkloriques', focus: 'sport' },
   morocco: { title: 'Le camp dans le Haut Atlas', prompt: 'Un entraîneur de kick-boxing rassemble plusieurs champions dans un village de montagne avant une exhibition à Marrakech.', immersiveChoice: 'Faire le camp puis l’exhibition', measuredChoice: 'Privilégier le camp loin des caméras', focus: 'sport' },
   algeria: { title: 'Le rassemblement de judo en Kabylie', prompt: 'D’anciens internationaux organisent un stage de projections en montagne, suivi d’un portrait pour la télévision nationale.', immersiveChoice: 'Faire le stage et accepter le portrait', measuredChoice: 'Se concentrer sur les projections utiles au MMA', focus: 'sport' },
 }
@@ -1441,7 +1446,7 @@ const recurringQuestionAlternatives: Record<string, Array<{ title: string; promp
     { title: 'La statistique que le staff ne peut plus ignorer', prompt: 'Les données du sparring confirment une tendance dangereuse. Il reste assez de temps pour une seule réponse cohérente.', choices: ['Reprendre le geste depuis la base', 'Forcer l’adversaire à jouer ailleurs', 'Masquer le signal avec un nouveau timing'] },
   ],
   'transition-strike-shot': [
-    { title: 'Le combat se perd entre les zones', prompt: 'Le fighter progresse dans chaque domaine, mais ses transitions restent lisibles. Quel passage doit devenir automatique ?', choices: ['Frapper pour ouvrir la projection', 'Coincer puis stabiliser au sol', 'Sortir du danger en contre-attaquant'] },
+    { title: 'Les transitions restent trop prévisibles', prompt: 'Le combattant progresse dans chaque domaine, mais l’adversaire anticipe encore ses changements de phase. Quel enchaînement doit devenir instinctif ?', choices: ['Frapper pour ouvrir la projection', 'Coincer puis stabiliser au sol', 'Sortir du danger en contre-attaquant'] },
     { title: 'Le coach veut supprimer les temps morts', prompt: 'Chaque hésitation donne une fenêtre à l’adversaire. Le staff choisit un enchaînement à répéter sous fatigue.', choices: ['Combinaison, niveau bas, projection', 'Clinch, amenée au sol, contrôle', 'Défense, sortie, contre'] },
   ],
   'physical-cardio': [
@@ -1450,7 +1455,7 @@ const recurringQuestionAlternatives: Record<string, Array<{ title: string; promp
   ],
   'recovery-full': [
     { title: 'Le corps demande une semaine différente', prompt: 'Les indicateurs de fatigue montent. Le staff propose trois manières de retrouver de la fraîcheur sans perdre tout le rythme.', choices: ['Couper totalement plusieurs jours', 'Organiser soins et mobilité', 'Conserver uniquement les gestes techniques'] },
-    { title: 'La balance entre fraîcheur et rythme', prompt: 'Le prochain bloc ne sera utile que si le fighter l’assimile. Quelle forme prend la récupération ?', choices: ['Sommeil et repos prioritaires', 'Récupération active avec le staff', 'Répétitions légères sans opposition'] },
+    { title: 'Trouver l’équilibre entre fraîcheur et rythme', prompt: 'Le prochain bloc ne sera utile que si le combattant l’assimile correctement. Quelle forme doit prendre la récupération ?', choices: ['Sommeil et repos prioritaires', 'Récupération active avec le staff', 'Répétitions légères sans opposition'] },
   ],
   'defeat-rematch': [
     { title: 'Le vestiaire après la défaite', prompt: 'Le bruit extérieur monte pendant que le staff cherche des réponses. Quelle parole donnez-vous avant de reprendre le travail ?', choices: ['Réclamer de nouveau cet adversaire', 'Accepter une reconstruction silencieuse', 'Désigner des responsables'] },
@@ -1458,11 +1463,11 @@ const recurringQuestionAlternatives: Record<string, Array<{ title: string; promp
   ],
   'life-family': [
     { title: 'Le premier argent change les attentes', prompt: 'Les revenus restent modestes, mais chaque proche imagine déjà ce qu’ils pourraient réparer. Comment garder un quotidien stable ?', choices: ['Soulager immédiatement la famille', 'Financer le camp suivant', 'Constituer une première épargne'] },
-    { title: 'Le budget du jeune professionnel', prompt: 'Entre logement, proches et progression, le fighter ne peut servir les trois priorités à la fois.', choices: ['Prendre en charge une dépense familiale', 'Acheter de meilleures semaines de camp', 'Protéger la trésorerie'] },
+    { title: 'Le budget du jeune professionnel', prompt: 'Le combattant ne peut pas financer en même temps son logement, ses proches et sa progression sportive.', choices: ['Prendre en charge une dépense familiale', 'Financer un camp de meilleure qualité', 'Protéger la trésorerie'] },
   ],
   'life-apartment': [
     { title: 'La célébrité entre dans le quotidien', prompt: 'Les sollicitations augmentent. Le nouveau confort peut soutenir la carrière ou lui voler du temps.', choices: ['Choisir un logement vraiment reposant', 'Multiplier les apparitions mondaines', 'Professionnaliser encore l’équipe'] },
-    { title: 'Les premiers privilèges deviennent accessibles', prompt: 'Le fighter doit décider si son nouveau statut sert le confort, le réseau ou la performance.', choices: ['Investir dans un cadre de vie calme', 'Entrer dans les cercles VIP', 'Renforcer le staff du quotidien'] },
+    { title: 'Les premiers privilèges deviennent accessibles', prompt: 'Le combattant doit décider comment utiliser son nouveau statut : améliorer son confort, développer son réseau ou renforcer ses performances.', choices: ['Investir dans un cadre de vie calme', 'Entrer dans les cercles VIP', 'Renforcer l’équipe au quotidien'] },
   ],
   'life-supercar': [
     { title: 'Le train de vie international', prompt: 'La richesse devient visible et l’entourage grandit. Quel luxe doit avoir une utilité réelle ?', choices: ['Afficher sa réussite avec une voiture', 'Acheter un actif immobilier', 'Financer une équipe personnelle'] },
@@ -1484,9 +1489,9 @@ const recurringQuestionAlternatives: Record<string, Array<{ title: string; promp
     { title: 'Le conseiller chiffre le coût de l’inaction', prompt: 'L’argent disponible perd de sa valeur, tandis que chaque investissement comporte un risque et limite le budget sportif.', choices: ['Placer avec prudence', 'Entreprendre avec visibilité', 'Protéger la trésorerie'] },
   ],
   'business-cash-': [
-    { title: 'Une marque veut transformer votre image en activité', prompt: 'Le partenariat peut payer immédiatement, construire un actif ou distraire le fighter au pire moment.', choices: ['Prendre le salaire commercial', 'Négocier une participation', 'Préserver totalement le camp'] },
+    { title: 'Une marque veut bâtir une activité autour de votre image', prompt: 'Le partenariat peut rapporter immédiatement, constituer un patrimoine ou détourner le combattant de sa préparation au pire moment.', choices: ['Accepter le cachet publicitaire', 'Négocier des parts dans l’entreprise', 'Refuser pour protéger le camp'] },
     { title: 'Votre nom commence à avoir une valeur marchande', prompt: 'Une entreprise propose un accord dont le vrai choix porte sur le temps, le risque et la propriété future.', choices: ['Monétiser maintenant', 'Parier sur la valeur future', 'Décliner l’opération'] },
-    { title: 'Le sponsor propose plus qu’un simple logo', prompt: 'L’offre mélange exposition, travail promotionnel et création de patrimoine. Il faut choisir ce qui compte le plus.', choices: ['Encaisser le cachet garanti', 'Recevoir des parts du projet', 'Dire non pour rester fighter'] },
+    { title: 'Le sponsor propose plus qu’un simple logo', prompt: 'L’offre mêle exposition médiatique, obligations promotionnelles et création de patrimoine. Il faut choisir la priorité.', choices: ['Encaisser le cachet garanti', 'Recevoir des parts du projet', 'Refuser pour rester concentré sur le sport'] },
   ],
   'purchase-comfort-': [
     { title: 'Le premier grand achat divise le vestiaire', prompt: 'Le confort, la performance et la prudence réclament la même trésorerie. Le choix dira si la réussite sert le quotidien, le corps ou l’avenir.', choices: ['Améliorer le cadre de vie', 'Équiper la performance', 'Attendre le prochain contrat'] },
@@ -1494,9 +1499,9 @@ const recurringQuestionAlternatives: Record<string, Array<{ title: string; promp
     { title: 'Le conseiller demande si ce luxe est vraiment utile', prompt: 'La carrière monte, mais les revenus restent irréguliers. Faut-il transformer l’argent en confort, en performance ou en liberté future ?', choices: ['Choisir le confort durable', 'Choisir l’outil sportif', 'Ne rien acheter maintenant'] },
   ],
   'personal-family-': [
-    { title: 'Le calendrier commence à coûter aux proches', prompt: 'Les camps prennent toute la place. Le fighter doit protéger une relation, intégrer ses proches au voyage ou accepter de sacrifier cette partie de sa vie.', choices: ['Réserver du temps aux proches', 'Les intégrer ponctuellement au camp', 'Tout consacrer à la performance'] },
+    { title: 'Le calendrier pèse sur les proches', prompt: 'Les camps occupent désormais presque tout le temps disponible. Le combattant doit protéger ses relations, inviter ses proches à le suivre ou assumer de privilégier entièrement sa carrière.', choices: ['Réserver du temps aux proches', 'Les intégrer ponctuellement au camp', 'Tout consacrer à la performance'] },
     { title: 'Une date importante tombe en plein camp', prompt: 'Il n’existe aucune solution parfaite : préserver la vie personnelle, payer pour concilier les deux, ou assumer une absence totale.', choices: ['Être présent malgré le camp', 'Organiser leur venue', 'Rester enfermé dans la préparation'] },
-    { title: 'La réussite sportive éloigne le fighter de sa vie privée', prompt: 'Plus la carrière avance, plus le temps devient rare. Quelle frontière poser entre ambition et équilibre ?', choices: ['Protéger un espace familial', 'Faire voyager les proches', 'Mettre le privé en pause'] },
+    { title: 'La réussite sportive empiète sur la vie privée', prompt: 'Plus la carrière avance, plus le temps devient rare. Quelle limite poser pour préserver un équilibre ?', choices: ['Protéger un espace familial', 'Faire voyager les proches', 'Mettre la vie privée en pause'] },
   ],
   'entourage-family-': [
     { title: 'Tout le monde veut désormais faire partie de la team', prompt: 'La victoire attire les fidèles comme les opportunistes. Il faut choisir entre confiance personnelle, organisation professionnelle et portes grandes ouvertes.', choices: ['Responsabiliser un proche fiable', 'Recruter uniquement des professionnels', 'Partager l’ascension avec tout le monde'] },
@@ -1504,7 +1509,7 @@ const recurringQuestionAlternatives: Record<string, Array<{ title: string; promp
     { title: 'Les invitations dépassent désormais la taille du camp', prompt: 'Famille, amis et nouveaux contacts veulent tous suivre la carrière. Qui mérite une place dans le quotidien ?', choices: ['Choisir un cercle de confiance', 'Déléguer à une équipe salariée', 'Ne fermer la porte à personne'] },
   ],
   'luxury-spend-full-': [
-    { title: 'La victoire donne envie de vivre comme une superstar', prompt: 'Le plaisir est immédiat, la facture aussi. Le fighter peut assumer le grand geste, célébrer à échelle raisonnable ou garder intact le fruit de son travail.', choices: ['Faire la dépense spectaculaire', 'Choisir une célébration mesurée', 'Protéger la fortune'] },
+    { title: 'La victoire donne envie de vivre comme une superstar', prompt: 'Le plaisir serait immédiat, mais la facture aussi. Le combattant peut s’offrir une folie, célébrer avec mesure ou préserver intégralement le fruit de son travail.', choices: ['Faire une dépense spectaculaire', 'Choisir une célébration mesurée', 'Protéger la fortune'] },
     { title: 'L’entourage propose une célébration impossible à oublier', prompt: 'Ce moment peut fabriquer une image de star, mais il ne produira aucun retour financier et pèsera sur le prochain camp.', choices: ['Payer l’expérience complète', 'Limiter les excès', 'Décliner la célébration'] },
     { title: 'Le luxe se présente après le dernier succès', prompt: 'La dépense promet du plaisir et de l’exposition. La vraie question est de savoir quelle part de la réussite doit être consommée maintenant.', choices: ['Afficher pleinement la réussite', 'Profiter sans déraper', 'Construire plutôt que consommer'] },
   ],
@@ -1523,13 +1528,13 @@ const trainingQuestionVariants: Record<string, Array<{ title: string; prompt: st
   ],
   'sparring-strength': [
     { title: 'Le sparring à thème impose son rythme', prompt: 'Chaque partenaire commencera dans une position inconfortable. Quel défi servira réellement le prochain combat ?' },
-    { title: 'Une équipe visite la salle pour des rounds fermés', prompt: 'Le niveau monte brusquement. Quel profil doit révéler les limites actuelles du fighter ?' },
+    { title: 'Une équipe visite la salle pour des séances à huis clos', prompt: 'Le niveau monte brusquement. Quel partenaire peut le mieux révéler les limites actuelles du combattant ?' },
     { title: 'Le coach distribue les gants rouges', prompt: 'Un seul groupe fera les rounds durs. Faut-il consolider, corriger ou tout mélanger ?' },
   ],
   'video-correct': [
     { title: 'La cellule vidéo remonte trois séquences', prompt: 'La même erreur réapparaît dans des combats différents. Quelle réponse mérite le temps restant ?' },
     { title: 'Le scout adverse a probablement vu cette faille', prompt: 'Le staff anticipe une attaque précise dès le premier round. Comment empêcher ce piège de dicter le combat ?' },
-    { title: 'Une statistique met le camp sous tension', prompt: 'Le point faible ne peut plus être ignoré, mais le corriger entièrement ferait perdre l’identité du fighter.' },
+    { title: 'Une statistique met le camp sous tension', prompt: 'Le point faible ne peut plus être ignoré, mais lui consacrer tout le camp ferait perdre au combattant son identité.' },
   ],
   'transition-strike-shot': [
     { title: 'Le mur de la cage devient un atelier', prompt: 'Les échanges se gagnent dans les secondes entre frappe, clinch et sortie. Quel lien faut-il automatiser ?' },
@@ -1538,7 +1543,7 @@ const trainingQuestionVariants: Record<string, Array<{ title: string; prompt: st
   ],
   'physical-cardio': [
     { title: 'Les données du préparateur physique tombent', prompt: 'Le corps peut encore absorber une adaptation avant la semaine de combat. Laquelle vaut ce coût ?' },
-    { title: 'Le dernier test lactique ne ment pas', prompt: 'Le fighter reste performant, mais une qualité décroche quand la fatigue s’installe.' },
+    { title: 'Le dernier test d’effort ne ment pas', prompt: 'Le combattant reste performant, mais une qualité chute nettement lorsque la fatigue s’installe.' },
     { title: 'La charge maximale du camp est atteinte', prompt: 'Ajouter du volume serait dangereux. Il faut choisir une qualité et renoncer aux deux autres.' },
   ],
 }
@@ -1686,7 +1691,7 @@ function getWealthLabel(wealth: number) {
   if (wealth >= 250_000_000) return 'Empire financier mondial'
   if (wealth >= 100_000_000) return 'Fortune supérieure à cent millions'
   if (wealth >= 25_000_000) return 'Très grande fortune internationale'
-  if (wealth >= 5_000_000) return 'Fighter multimillionnaire'
+  if (wealth >= 5_000_000) return 'Combattant multimillionnaire'
   if (wealth >= 1_000_000) return 'Patrimoine millionnaire'
   if (wealth >= 100_000) return 'Patrimoine solide'
   return 'Patrimoine encore limité'
@@ -2012,7 +2017,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
       return {
         category: 'Récupération',
         title: 'Le doute s’installe loin des caméras',
-        prompt: 'Les images du combat tournent en boucle et le sommeil se dégrade. Comment votre fighter transforme-t-il cette période ?',
+        prompt: 'Les images du combat tournent en boucle et le sommeil se dégrade. Comment votre combattant traverse-t-il cette période ?',
         choices: [
           { id: 'defeat-mind-reset', title: 'Consulter et couper une semaine', detail: `Dépenser ${formatMoney(financial.routineCost)} pour retrouver du recul, avec moins de temps d’entraînement immédiat.`, effects: { composure: 3, resilience: 1, confidence: -1 }, fatigue: -18, readiness: 3, money: -financial.routineCost, reaction: 'professionalism' },
           { id: 'defeat-mind-study', title: 'Étudier chaque erreur', detail: 'Convertir l’échec en lecture tactique, au risque de rester mentalement dans le combat passé.', effects: { fightIq: 3, composure: -1 }, fatigue: 7, readiness: 9, reaction: 'ambition' },
@@ -2023,7 +2028,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
     return {
       category: 'Média',
       title: 'La défaite change le regard des autres',
-      prompt: 'Le classement recule, les critiques arrivent et le staff attend une réaction. Comment votre fighter répond-il à ce moment de doute ?',
+      prompt: 'Le classement recule, les critiques arrivent et l’équipe attend une réaction. Comment votre combattant répond-il à ce moment de doute ?',
       choices: [
         { id: 'defeat-rematch', title: 'Exiger une revanche immédiate', detail: 'Imposer le même adversaire au prochain combat, mais brusquer le staff et sacrifier une partie de la récupération.', effects: { confidence: 2, notoriety: 2, composure: -1 }, fatigue: 14, readiness: 7, reaction: 'trash-talk' },
         { id: 'defeat-rebuild', title: 'Reconstruire loin des caméras', detail: 'Accepter la chute au classement et corriger méthodiquement les erreurs.', effects: { fightIq: 2, composure: 2, popularity: -2 }, fatigue: 2, readiness: 12, reaction: 'professionalism' },
@@ -2074,7 +2079,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
     return {
       category: 'Finance',
       title: 'Votre manager veut renégocier sa commission',
-      prompt: 'Les revenus progressent, mais la structure autour du fighter devient plus coûteuse et plus influente.',
+      prompt: 'Les revenus progressent, mais l’équipe qui gère la carrière devient plus coûteuse et exerce davantage d’influence.',
       choices: [
         { id: 'manager-premium', title: 'Accepter un accompagnement renforcé', detail: `Payer ${formatMoney(financial.standardCost)} pour déléguer les médias et les déplacements pendant ce camp.`, effects: { composure: 1, popularity: 2 }, fatigue: -5, readiness: 8, money: -financial.standardCost, reaction: 'ambition' },
         { id: 'manager-negotiate', title: 'Négocier un compromis', detail: `Verser ${formatMoney(financial.routineCost)} sans abandonner le contrôle de la carrière.`, effects: { fightIq: 1, discipline: 1 }, fatigue: 2, readiness: 7, money: -financial.routineCost, reaction: 'professionalism' },
@@ -2124,7 +2129,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
   return {
     category: 'Finance',
     title: careerStats.sponsorshipIncome > 0 ? 'Un sponsor réclame davantage de visibilité' : 'Une petite marque propose son premier partenariat',
-    prompt: 'L’argent peut améliorer le camp, mais toute activation commerciale consomme du temps et transforme l’image du fighter.',
+    prompt: 'L’argent peut améliorer le camp, mais chaque opération commerciale prend du temps et modifie l’image publique du combattant.',
     choices: [
       { id: 'brand-full', title: 'Accepter la campagne complète', detail: `Encaisser ${formatMoney(financial.commercialIncome)} avec plusieurs journées de tournage.`, effects: { notoriety: 3, popularity: 2 }, fatigue: 12, readiness: 3, money: financial.commercialIncome, sponsorship: financial.commercialIncome, reaction: 'showmanship' },
       { id: 'brand-light', title: 'Limiter le partenariat', detail: `Gagner ${formatMoney(roundFinancialAmount(financial.commercialIncome * .45))} en protégeant la majorité du camp.`, effects: { popularity: 1, discipline: 1 }, fatigue: 4, readiness: 7, money: roundFinancialAmount(financial.commercialIncome * .45), sponsorship: roundFinancialAmount(financial.commercialIncome * .45), reaction: 'professionalism' },
@@ -2170,7 +2175,7 @@ function getChampionCompanionQuestion(): CampQuestion {
     choices: [
       { id: 'companion-keep-calm', title: 'Prendre sur vous', detail: 'Elle est belle, les regards existent et cela ne justifie aucune confrontation. Vous gardez votre calme et profitez de la soirée.', effects: { fightIq: 2, composure: 2, notoriety: -1, popularity: -1 }, fatigue: -3, readiness: 8, reaction: 'professionalism' },
       { id: 'companion-confront', title: 'Aller le voir et le provoquer', detail: 'Vous cherchez l’explication devant toute la soirée. La tension va déboucher immédiatement sur une altercation jouée en trois rounds fictifs.', effects: { confidence: 2, notoriety: 4, discipline: -3 }, fatigue: 10, readiness: 2, reaction: 'trash-talk', narrativeAction: 'nightclub-fight' },
-      { id: 'companion-show', title: 'Continuer à faire le show', detail: 'Vous êtes trop occupé à occuper la salle et ne calculez rien de la situation.', effects: { notoriety: 3, popularity: 2, fightIq: -2, composure: -1 }, fatigue: 7, readiness: 4, reaction: 'showmanship', forcePersonalityBadge: 'Showman' },
+      { id: 'companion-show', title: 'Continuer à attirer toute l’attention', detail: 'Vous êtes trop occupé à faire le spectacle pour accorder la moindre attention à la situation.', effects: { notoriety: 3, popularity: 2, fightIq: -2, composure: -1 }, fatigue: 7, readiness: 4, reaction: 'showmanship', forcePersonalityBadge: 'Showman' },
     ],
   }
 }
@@ -2295,7 +2300,7 @@ function getAdaptiveFinanceQuestion(stageIndex: number, decisionIndex: number, c
       eventId: `finance-purchase-${tier}-${Math.floor(decisionIndex / 8)}`,
       category: 'Finance',
       title: 'Un achat important devient enfin envisageable',
-      prompt: 'Le fighter peut améliorer sa vie, investir directement dans sa performance ou attendre un prochain salaire de combat plus important.',
+      prompt: 'Le combattant peut améliorer son quotidien, investir directement dans ses performances ou attendre une rémunération plus importante lors d’un prochain combat.',
       choices: [
         { id: `purchase-comfort-${decisionIndex}`, title: `Acheter : ${comfortAsset}`, detail: `Consacrer ${formatMoney(ambitiousBudget)} à un confort personnel visible et durable${tier >= 2 ? ', dont une partie restera dans le patrimoine' : ''}.`, effects: { confidence: 2, composure: 2, notoriety: tier >= 2 ? 2 : 0 }, fatigue: -7, readiness: 5, money: -ambitiousBudget, investment: tier >= 2 ? Math.round(ambitiousBudget * .75) : undefined, asset: comfortAsset, lifestyle: 1, reaction: 'luxury' },
         { id: `purchase-performance-${decisionIndex}`, title: `Acheter : ${performanceAsset}`, detail: `Dépenser ${formatMoney(safeBudget)} pour améliorer le quotidien sportif.`, effects: { resilience: 1, discipline: 1 }, fatigue: -12, readiness: 11, money: -safeBudget, asset: performanceAsset, reaction: 'ambition' },
@@ -2308,8 +2313,8 @@ function getAdaptiveFinanceQuestion(stageIndex: number, decisionIndex: number, c
   return {
     eventId: `finance-business-${tier}-${Math.floor(decisionIndex / 8)}`,
     category: 'Finance',
-    title: 'Une entreprise veut associer son développement au fighter',
-    prompt: 'Le partenariat peut apporter du cash immédiat, des parts dans le projet ou être refusé pour protéger le camp.',
+    title: 'Une entreprise veut associer son développement à votre image',
+    prompt: 'Le partenariat peut apporter un revenu immédiat ou des parts dans le projet. Vous pouvez aussi le refuser pour protéger le camp.',
     choices: [
       { id: `business-cash-${decisionIndex}`, title: 'Prendre le cachet garanti', detail: `Encaisser ${formatMoney(partnershipIncome)} immédiatement contre plusieurs apparitions.`, effects: { notoriety: 2, popularity: 2 }, fatigue: 10, readiness: 3, money: partnershipIncome, sponsorship: partnershipIncome, reaction: 'showmanship' },
       { id: `business-equity-${decisionIndex}`, title: 'Négocier des parts plutôt qu’un gros cachet', detail: `Recevoir ${formatMoney(Math.round(partnershipIncome * .35))} et placer la même valeur dans le projet.`, effects: { fightIq: 1, discipline: 2 }, fatigue: 6, readiness: 5, money: Math.round(partnershipIncome * .35), investment: Math.round(partnershipIncome * .35), asset: 'Participation dans une entreprise partenaire', reaction: 'ambition' },
@@ -2331,7 +2336,7 @@ function getAdaptiveLifestyleQuestion(stageIndex: number, decisionIndex: number,
       eventId: `personal-entourage-${Math.floor(decisionIndex / 8)}`,
       category: 'Lifestyle',
       title: 'L’entourage grandit avec les victoires',
-      prompt: 'De nouvelles personnes veulent participer au voyage. Le fighter doit choisir qui peut réellement entrer dans son quotidien.',
+      prompt: 'De nouvelles personnes veulent profiter de l’ascension. Le combattant doit choisir celles qui peuvent réellement entrer dans son quotidien.',
       choices: [
         { id: `entourage-family-${decisionIndex}`, title: 'Donner une place officielle à un proche fiable', detail: `Prévoir ${formatMoney(personalCost)} pour l’intégrer aux déplacements sans perdre le contrôle du camp.`, effects: { composure: 2, resilience: 1 }, fatigue: -6, readiness: 7, money: -personalCost, personalMilestone: 'Un proche rejoint officiellement le projet', reaction: 'loyalty' },
         { id: `entourage-professional-${decisionIndex}`, title: 'Professionnaliser totalement l’entourage', detail: `Dépenser ${formatMoney(personalCost * 2)} pour séparer famille, amis et responsabilités professionnelles.`, effects: { discipline: 2, fightIq: 1 }, fatigue: -9, readiness: 10, money: -personalCost * 2, personalMilestone: 'Entourage professionnalisé', reaction: 'professionalism' },
@@ -2343,7 +2348,7 @@ function getAdaptiveLifestyleQuestion(stageIndex: number, decisionIndex: number,
     eventId: `personal-balance-${Math.floor(decisionIndex / 8)}`,
     category: 'Lifestyle',
     title: 'La carrière commence à transformer la vie personnelle',
-    prompt: 'Les proches demandent du temps et le fighter doit décider quelle place conserver hors du MMA.',
+    prompt: 'Les proches demandent du temps et le combattant doit décider quelle place préserver en dehors du MMA.',
     choices: [
       { id: `personal-family-${decisionIndex}`, title: 'Bloquer du temps pour les proches', detail: 'Accepter un léger retard de préparation pour protéger un équilibre émotionnel durable.', effects: { composure: 3, resilience: 1 }, fatigue: -18, readiness: 3, personalMilestone: 'Équilibre familial protégé', reaction: 'loyalty' },
       { id: `personal-bring-${decisionIndex}`, title: 'Faire venir les proches pendant le camp', detail: `Dépenser ${formatMoney(personalCost)} pour concilier le camp et la vie personnelle.`, effects: { confidence: 2, composure: 1 }, fatigue: -7, readiness: 8, money: -personalCost, personalMilestone: 'Les proches suivent certains camps', reaction: 'loyalty' },
@@ -2369,11 +2374,11 @@ function getPureLuxurySpendingQuestion(stageIndex: number, decisionIndex: number
     eventId: `luxury-spend-${specs.key}-${Math.floor(decisionIndex / 4)}`,
     category: 'Lifestyle',
     title: specs.title,
-    prompt: `La trésorerie atteint ${formatMoney(context.cash)}. Cette décision mesure le rapport du fighter à l’argent : profiter maintenant, célébrer avec mesure ou préserver ce que les combats ont construit.`,
+    prompt: `La trésorerie atteint ${formatMoney(context.cash)}. Le combattant doit choisir entre profiter pleinement de sa réussite, célébrer avec mesure ou préserver le patrimoine accumulé grâce aux combats.`,
     choices: [
       { id: `luxury-spend-full-${specs.key}-${decisionIndex}`, title: specs.spend, detail: `${specs.detail} Coût définitif : ${formatMoney(cost)}.`, effects: { notoriety: specs.notoriety, popularity: specs.popularity, confidence: 2, discipline: -2 }, fatigue: specs.fatigue, readiness: specs.readiness, money: -cost, pureLuxuryExpense: true, lifestyle: 1, reaction: 'luxury' },
       { id: `luxury-spend-measured-${specs.key}-${decisionIndex}`, title: 'Célébrer sans perdre le contrôle', detail: `Prévoir ${formatMoney(measuredCost)} pour une version plus mesurée : moins d’exposition, mais une trésorerie protégée.`, effects: { popularity: 1, composure: 1 }, fatigue: Math.max(-3, Math.round(specs.fatigue * .3)), readiness: Math.max(3, specs.readiness + 2), money: -measuredCost, pureLuxuryExpense: true, reaction: 'showmanship' },
-      { id: `luxury-spend-refuse-${specs.key}-${decisionIndex}`, title: 'Refuser et protéger la fortune', detail: 'Aucune dépense, aucun buzz immédiat. Le fighter garde ses moyens pour le sport et l’après-carrière.', effects: { discipline: 2, composure: 2, popularity: -1 }, fatigue: -3, readiness: 9, reaction: 'professionalism' },
+      { id: `luxury-spend-refuse-${specs.key}-${decisionIndex}`, title: 'Refuser et protéger la fortune', detail: 'Aucune dépense et aucune retombée médiatique immédiate. Le combattant conserve ses moyens pour le sport et l’après-carrière.', effects: { discipline: 2, composure: 2, popularity: -1 }, fatigue: -3, readiness: 9, reaction: 'professionalism' },
     ],
   }
 }
@@ -2416,9 +2421,9 @@ function getUtcCareerBaseQuestion(decisionIndex: number, context: CareerNarrativ
     eventId: `utc-base-stability-${cycle}`,
     category: 'Lifestyle',
     title: 'Votre base d’entraînement doit maintenant résister au calendrier UTC',
-    prompt: `Le fighter est installé au plus haut niveau. Il ne s’agit plus de changer de pays, mais de rendre ${context.teamName} suffisamment stable pour enchaîner les camps internationaux.`,
+    prompt: `Le combattant évolue désormais au plus haut niveau. Il ne s’agit plus de changer de pays, mais de rendre ${context.teamName} assez stable pour enchaîner les camps internationaux.`,
     choices: [
-      { id: `utc-base-staff-${decisionIndex}`, title: 'Faire venir les spécialistes dans votre salle', detail: `Investir ${formatMoney(specialistCost)} dans des intervenants temporaires sans déménager le fighter.`, effects: { fightIq: 2, defense: 1 }, fatigue: 4, readiness: 10, money: -specialistCost, reaction: 'professionalism' },
+      { id: `utc-base-staff-${decisionIndex}`, title: 'Faire venir les spécialistes dans votre salle', detail: `Investir ${formatMoney(specialistCost)} dans des intervenants temporaires sans imposer un nouveau déménagement au combattant.`, effects: { fightIq: 2, defense: 1 }, fatigue: 4, readiness: 10, money: -specialistCost, reaction: 'professionalism' },
       { id: `utc-base-core-${decisionIndex}`, title: 'Resserrer le groupe autour du coach principal', detail: 'Privilégier les automatismes et la confiance plutôt que les nouveaux noms.', effects: { composure: 2, discipline: 1 }, fatigue: -4, readiness: 9, reaction: 'loyalty' },
       { id: `utc-base-stars-${decisionIndex}`, title: 'Inviter des partenaires classés pour un camp fermé', detail: 'Augmenter fortement l’intensité sans bouleverser le lieu de vie.', effects: { technique: 1, grappling: 1, confidence: 1 }, fatigue: 12, readiness: 8, reaction: 'risk' },
     ],
@@ -2427,12 +2432,12 @@ function getUtcCareerBaseQuestion(decisionIndex: number, context: CareerNarrativ
   return {
     eventId: `utc-base-leadership-${cycle}`,
     category: 'Événement spécial',
-    title: 'La team veut bâtir son programme élite autour de vous',
+    title: 'L’équipe veut bâtir son programme d’élite autour de vous',
     prompt: 'Votre présence attire désormais les prospects et les partenaires de haut niveau. La décision porte sur votre rôle dans la salle, pas sur un nouveau déménagement.',
     choices: [
-      { id: `utc-base-captain-${decisionIndex}`, title: 'Devenir le capitaine sportif de la team', detail: 'Partager davantage la préparation avec les autres fighters, au prix d’une charge mentale supérieure.', effects: { fightIq: 2, popularity: 2, composure: 1 }, fatigue: 7, readiness: 5, reaction: 'loyalty' },
+      { id: `utc-base-captain-${decisionIndex}`, title: 'Devenir le capitaine sportif de l’équipe', detail: 'Partager davantage la préparation avec les autres combattants, au prix d’une charge mentale supérieure.', effects: { fightIq: 2, popularity: 2, composure: 1 }, fatigue: 7, readiness: 5, reaction: 'loyalty' },
       { id: `utc-base-private-${decisionIndex}`, title: 'Garder un camp totalement privé', detail: 'Protéger chaque détail tactique et maximiser la concentration individuelle.', effects: { discipline: 2, confidence: 1, popularity: -1 }, fatigue: 1, readiness: 11, reaction: 'professionalism' },
-      { id: `utc-base-open-${decisionIndex}`, title: 'Ouvrir quelques séances aux médias', detail: 'Faire rayonner la team et accepter une préparation moins secrète.', effects: { notoriety: 3, popularity: 2, fightIq: -1 }, fatigue: 5, readiness: 4, buzz: 5, reaction: 'showmanship' },
+      { id: `utc-base-open-${decisionIndex}`, title: 'Ouvrir quelques séances aux médias', detail: 'Faire connaître l’équipe et accepter une préparation moins confidentielle.', effects: { notoriety: 3, popularity: 2, fightIq: -1 }, fatigue: 5, readiness: 4, buzz: 5, reaction: 'showmanship' },
     ],
   }
 }
@@ -2518,7 +2523,7 @@ function getCoachingArcQuestion(decisionIndex: number, context: CareerNarrativeC
     choices: [
       { id: 'coach-corner-go', title: 'Être dans son coin', detail: 'Assumer pleinement le rôle de coach et vivre le combat depuis l’autre côté de la cage.', effects: { fightIq: 2, composure: 2, popularity: 2 }, fatigue: 7, readiness: -2, coachingAction: 'corner', personalMilestone: `Premier combat dans le coin de ${protege}`, reaction: 'loyalty' },
       { id: 'coach-corner-video', title: 'Préparer le plan puis déléguer le coin', detail: 'Rester impliqué sans sacrifier totalement votre camp.', effects: { fightIq: 1, discipline: 1 }, fatigue: 3, readiness: 6, coachingAction: 'corner', reaction: 'professionalism' },
-      { id: 'coach-corner-self', title: 'Prioriser votre propre combat', detail: 'Préserver votre performance, mais décevoir le jeune fighter au moment le plus important.', effects: { confidence: 1, popularity: -2 }, fatigue: -2, readiness: 11, coachingAction: 'finish', reaction: 'ambition' },
+      { id: 'coach-corner-self', title: 'Prioriser votre propre combat', detail: 'Préserver votre performance, mais décevoir le jeune combattant au moment le plus important.', effects: { confidence: 1, popularity: -2 }, fatigue: -2, readiness: 11, coachingAction: 'finish', reaction: 'ambition' },
     ],
   }
 
@@ -2528,8 +2533,8 @@ function getCoachingArcQuestion(decisionIndex: number, context: CareerNarrativeC
     title: 'Votre équipe propose d’ouvrir une académie à votre nom',
     prompt: 'Ce projet peut prolonger votre héritage après la cage. Il demande du capital, du temps et une identité sportive claire.',
     choices: [
-      { id: 'coach-academy-open', title: 'Ouvrir une véritable académie', detail: `Investir ${formatMoney(financial.ambitiousInvestment)} et préparer activement l’après-carrière.`, effects: { notoriety: 3, popularity: 3, fightIq: 1 }, fatigue: 9, readiness: 2, money: -financial.ambitiousInvestment, investment: financial.ambitiousInvestment, asset: 'Académie MMA du fighter', coachingAction: 'academy', personalMilestone: 'Fondateur d’une académie MMA', reaction: 'ambition' },
-      { id: 'coach-academy-program', title: 'Créer seulement une filière jeunes', detail: `Investir ${formatMoney(financial.safeInvestment)} dans un programme au sein de la team actuelle.`, effects: { popularity: 2, composure: 2 }, fatigue: 5, readiness: 5, money: -financial.safeInvestment, investment: financial.safeInvestment, coachingAction: 'finish', personalMilestone: 'Programme de formation pour jeunes fighters', reaction: 'loyalty' },
+      { id: 'coach-academy-open', title: 'Ouvrir une véritable académie', detail: `Investir ${formatMoney(financial.ambitiousInvestment)} et préparer activement l’après-carrière.`, effects: { notoriety: 3, popularity: 3, fightIq: 1 }, fatigue: 9, readiness: 2, money: -financial.ambitiousInvestment, investment: financial.ambitiousInvestment, asset: 'Académie MMA du combattant', coachingAction: 'academy', personalMilestone: 'Fondateur d’une académie MMA', reaction: 'ambition' },
+      { id: 'coach-academy-program', title: 'Créer seulement une filière pour les jeunes', detail: `Investir ${formatMoney(financial.safeInvestment)} dans un programme au sein de l’équipe actuelle.`, effects: { popularity: 2, composure: 2 }, fatigue: 5, readiness: 5, money: -financial.safeInvestment, investment: financial.safeInvestment, coachingAction: 'finish', personalMilestone: 'Programme de formation pour jeunes combattants', reaction: 'loyalty' },
       { id: 'coach-academy-later', title: 'Reporter le projet après la retraite', detail: 'Conserver les moyens financiers et sportifs pour les derniers combats.', effects: { discipline: 2 }, fatigue: 0, readiness: 10, coachingAction: 'finish', reaction: 'professionalism' },
     ],
   }
@@ -2557,7 +2562,7 @@ function getLateCareerNarrativeQuestion(decisionIndex: number, context: CareerNa
     },
     {
       eventId, category: 'Média', title: 'La conférence de presse bascule dans la provocation',
-      prompt: `Un fighter classé #${rivalRank} affirme que vous choisissez vos adversaires et réclame votre place. Cette fois, accepter le défi peut réellement en faire votre prochaine opposition.`,
+      prompt: `Un combattant classé nº ${rivalRank} affirme que vous choisissez vos adversaires et réclame votre place. Accepter son défi peut réellement en faire votre prochaine opposition.`,
       choices: [
         { id: `${eventId}-accept`, title: 'Accepter le défi face aux caméras', detail: 'Créer une rivalité forte et demander officiellement ce combat, avec toute la pression que cela implique.', effects: { notoriety: 5, confidence: 2 }, fatigue: 6, readiness: 4, buzz: 9, rankedCallout: true, reaction: 'trash-talk' },
         { id: `${eventId}-technical`, title: 'Démonter son style sans l’insulter', detail: 'Répondre avec précision et laisser le promoteur décider.', effects: { fightIq: 1, composure: 2, notoriety: 2 }, fatigue: 2, readiness: 7, buzz: 3, reaction: 'professionalism' },
@@ -2620,7 +2625,7 @@ function getLateCareerNarrativeQuestion(decisionIndex: number, context: CareerNa
     },
     {
       eventId, category: 'Événement spécial', title: 'La ligue propose un rôle de consultant TV',
-      prompt: 'Analyser les combats développe votre image d’expert, mais vous place publiquement face aux fighters que vous pourriez encore affronter.',
+      prompt: 'Analyser les combats renforce votre image d’expert, mais vous oblige à commenter publiquement des combattants que vous pourriez encore affronter.',
       choices: [
         { id: `${eventId}-accept`, title: 'Devenir consultant régulier', detail: 'Construire l’après-carrière et exposer vos analyses à toute la division.', effects: { fightIq: 2, notoriety: 3, popularity: 2 }, fatigue: 6, readiness: 3, buzz: 5, reaction: 'professionalism' },
         { id: `${eventId}-guest`, title: 'Accepter seulement les grandes soirées', detail: 'Gagner en crédibilité sans transformer votre emploi du temps.', effects: { fightIq: 1, notoriety: 1 }, fatigue: 2, readiness: 7, buzz: 2, reaction: 'professionalism' },
@@ -2629,9 +2634,9 @@ function getLateCareerNarrativeQuestion(decisionIndex: number, context: CareerNa
     },
     {
       eventId, category: 'Lifestyle', title: 'Le vestiaire vous considère désormais comme un leader',
-      prompt: 'Une dispute entre deux jeunes fighters menace la cohésion de la team. Votre intervention aura du poids, mais aussi un coût personnel.',
+      prompt: 'Une dispute entre deux jeunes combattants menace la cohésion de l’équipe. Votre intervention aura du poids, mais vous demandera du temps et de l’énergie.',
       choices: [
-        { id: `${eventId}-mediate`, title: 'Réunir les deux fighters et trancher', detail: 'Assumer l’autorité du vétéran et absorber une partie du conflit.', effects: { composure: 2, fightIq: 1, popularity: 2 }, fatigue: 5, readiness: 4, reaction: 'loyalty' },
+        { id: `${eventId}-mediate`, title: 'Réunir les deux combattants et trancher', detail: 'Assumer l’autorité du vétéran et apaiser directement le conflit.', effects: { composure: 2, fightIq: 1, popularity: 2 }, fatigue: 5, readiness: 4, reaction: 'loyalty' },
         { id: `${eventId}-coach`, title: 'Laisser le coach gérer', detail: 'Respecter les rôles et conserver votre énergie.', effects: { discipline: 2 }, fatigue: 0, readiness: 8, reaction: 'professionalism' },
         { id: `${eventId}-side`, title: 'Prendre publiquement parti', detail: 'Renforcer une alliance, mais fracturer durablement le vestiaire.', effects: { confidence: 2, popularity: -2 }, fatigue: 7, readiness: 3, buzz: -5, reaction: 'risk' },
       ],
@@ -2699,7 +2704,7 @@ function getCareerOpportunityQuestion(stageIndex: number, styleId: string, decis
     eventId: `expatriation-${first.countryId}-${second.countryId}-${cycle}`,
     category: 'Lifestyle',
     title: 'Deux pays proposent une nouvelle base pour faire décoller la carrière',
-    prompt: 'S’expatrier change le réseau de coachs, les futurs circuits nationaux, le coût de la vie et l’identité publique du fighter.',
+    prompt: 'S’expatrier modifie le réseau d’entraîneurs, les futures organisations accessibles, le coût de la vie et l’identité publique du combattant.',
     choices: [
       { id: `expatriate-first-${cycle}`, title: `S’installer à ${first.city}`, detail: `Rejoindre ${first.team} pour ${formatMoney(cost)} et reconstruire son quotidien dans un nouveau pays.`, effects: first.focus === 'striking' ? { technique: 2, notoriety: 2 } : first.focus === 'complete' ? { fightIq: 2, notoriety: 2 } : { grappling: 2, notoriety: 2 }, fatigue: 12, readiness: 8, money: -cost, teamName: first.team, teamFocus: first.focus, relocateCountryId: first.countryId, relocateCity: first.city, personalMilestone: `Expatriation à ${first.city}`, reaction: 'risk' },
       { id: `expatriate-second-${cycle}`, title: `Choisir ${second.city}`, detail: `S’engager avec ${second.team} pour ${formatMoney(Math.round(cost * .8))}.`, effects: second.focus === 'striking' ? { technique: 2, confidence: 1 } : second.focus === 'complete' ? { fightIq: 2, confidence: 1 } : { grappling: 2, confidence: 1 }, fatigue: 10, readiness: 9, money: -Math.round(cost * .8), teamName: second.team, teamFocus: second.focus, relocateCountryId: second.countryId, relocateCity: second.city, personalMilestone: `Expatriation à ${second.city}`, reaction: 'ambition' },
@@ -2755,8 +2760,33 @@ export function isStreetCareerBackground(background: Background): boolean {
     && background.amateurStart.id === 'neighborhood-club'
 }
 
-function getStreetOriginQuestion(progress: CareerProgress, city: string): CampQuestion {
+export type StreetAuditionApproach = 'instinct' | 'prepare' | 'entourage'
+
+export function getStreetAuditionOpponentRating(overall: number, approach: StreetAuditionApproach): number {
+  const adjustment = approach === 'prepare' ? 3 : approach === 'entourage' ? 4 : 5
+  return clamp(Math.round(overall + adjustment), 57, 62)
+}
+
+export function getStreetProbationOpponentRating(overall: number, completedFights: number): number {
+  const progression = completedFights <= 0 ? 3 : 5
+  return clamp(Math.round(overall + progression), completedFights <= 0 ? 58 : 60, completedFights <= 0 ? 61 : 63)
+}
+
+export function getStreetOriginQuestion(progress: CareerProgress, city: string): CampQuestion {
   const streetFights = (progress.streetRecord?.wins ?? 0) + (progress.streetRecord?.losses ?? 0)
+  if (streetFights >= 3 && !(progress.eventHistory ?? []).includes('street-mandatory-recovery')) {
+    return {
+      eventId: 'street-mandatory-recovery',
+      category: 'Récupération',
+      title: 'Le corps présente la facture',
+      prompt: 'Trois combats sans arbitre ont laissé des traces. Avant toute audition dans une vraie cage, le club impose une remise à niveau physique et médicale. Cette étape ne peut pas être évitée.',
+      choices: [
+        { id: 'street-recovery-medical', title: 'Passer un bilan médical complet', detail: 'Soigner les traumatismes, retrouver du souffle et repartir sur une base saine.', effects: { resilience: 1, composure: 1 }, fatigue: -38, readiness: 22, reaction: 'professionalism' },
+        { id: 'street-recovery-technical', title: 'Transformer la pause en apprentissage technique', detail: 'Supprimer les échanges violents et travailler uniquement les règles, la défense et les déplacements de cage.', effects: { fightIq: 2, defense: 2 }, fatigue: -30, readiness: 25, reaction: 'ambition' },
+        { id: 'street-recovery-team', title: 'Récupérer avec le petit club', detail: 'Rester entouré par les proches tout en laissant le corps absorber les derniers combats.', effects: { composure: 2, confidence: 1 }, fatigue: -34, readiness: 20, reaction: 'loyalty' },
+      ],
+    }
+  }
   if (streetFights >= 3) {
     return {
       eventId: 'street-agent-scout',
@@ -2796,7 +2826,7 @@ function getStreetReturnQuestion(stageIndex: number, currentPurse: number): Camp
     eventId: 'street-midcareer-return',
     category: 'Finance',
     title: 'La rue veut récupérer son champion',
-    prompt: `Un organisateur de vos anciens combats revient avec ${formatMoney(cashPrize)} en espèces. Il veut vous voir combattre une dernière fois, hors caméra officielle et sans l’accord de votre organisation. À votre niveau actuel, le cashprice est exceptionnel ; si la ligue l’apprend, elle peut rompre votre contrat.`,
+    prompt: `Un organisateur de vos anciens combats revient avec ${formatMoney(cashPrize)} en espèces. Il veut vous voir combattre une dernière fois, sans diffusion officielle ni accord de votre organisation. À votre niveau actuel, ce cashprize est exceptionnel ; si la ligue l’apprend, elle peut rompre votre contrat.`,
     choices: [
       { id: 'street-return-discreet', title: `Accepter les ${formatMoney(cashPrize)} à huis clos`, detail: 'Combattre proprement et limiter les témoins. Le risque de fuite existe malgré tout.', effects: { notoriety: 4, composure: 1 }, fatigue: 12, readiness: 3, reaction: 'risk', narrativeAction: 'street-return-fight', streetCashPrize: cashPrize, contractKickRisk: .32, personalMilestone: 'A accepté de revenir combattre clandestinement malgré son contrat professionnel' },
       { id: 'street-return-viral', title: 'Autoriser une diffusion pirate', detail: 'Viser un énorme buzz et assumer un risque très élevé d’exclusion de la ligue.', effects: { notoriety: 8, popularity: 4, discipline: -3 }, fatigue: 18, readiness: 1, reaction: 'trash-talk', buzz: 12, narrativeAction: 'street-return-fight', streetCashPrize: cashPrize, contractKickRisk: .62, personalMilestone: 'A transformé son retour clandestin dans la rue en phénomène viral' },
@@ -2821,7 +2851,7 @@ export function getArchetypeSignatureQuestion(adolescenceId: string, stageIndex:
       choices: [
         { id: 'signature-student-accept', title: `Accepter la campagne à ${formatMoney(appearanceFee)}`, detail: 'Tourner les contenus, visiter les clubs et assumer le rôle de modèle public.', effects: { notoriety: 3, popularity: 2, discipline: -1 }, fatigue: 7, readiness: 5, money: appearanceFee, sponsorship: appearanceFee, reaction: 'professionalism', personalMilestone: 'Est devenu ambassadeur national auprès des jeunes pratiquants' },
         { id: 'signature-student-negotiate', title: 'Limiter l’accord à trois interventions', detail: 'Préserver l’essentiel du camp tout en transmettant une partie de votre expérience.', effects: { fightIq: 1, discipline: 2, popularity: 1 }, fatigue: 4, readiness: 9, money: Math.round(appearanceFee * .35), sponsorship: Math.round(appearanceFee * .35), reaction: 'professionalism', personalMilestone: 'A transmis son expérience sans sacrifier son exigence sportive' },
-        { id: 'signature-student-refuse', title: 'Refuser pour rester uniquement fighter', detail: 'Abandonner le cachet et l’exposition pour garder un calendrier parfaitement maîtrisé.', effects: { discipline: 2, composure: 1, popularity: -1 }, fatigue: -4, readiness: 11, reaction: 'ambition', personalMilestone: 'A refusé de devenir une image publique pour rester concentré sur la cage' },
+        { id: 'signature-student-refuse', title: 'Refuser pour se consacrer uniquement au combat', detail: 'Renoncer au cachet et à l’exposition pour garder un calendrier parfaitement maîtrisé.', effects: { discipline: 2, composure: 1, popularity: -1 }, fatigue: -4, readiness: 11, reaction: 'ambition', personalMilestone: 'A refusé de devenir une image publique pour rester concentré sur la cage' },
       ],
     }
   }
@@ -3059,7 +3089,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
         choices: [
           { id: eliteBrand ? 'sponsor-megadeal' : 'sponsor-global', title: eliteBrand ? 'Signer le méga-contrat mondial' : 'Signer la campagne mondiale', detail: `Encaisser ${formatMoney(publicityValue)} et multiplier les obligations médiatiques.`, effects: eliteBrand ? { popularity: 4, notoriety: 2 } : { popularity: 2, notoriety: 1 }, fatigue: eliteBrand ? 18 : 9, readiness: eliteBrand ? 1 : 4, money: publicityValue, sponsorship: publicityValue, reaction: 'showmanship' },
           { id: 'sponsor-selective', title: 'Choisir un partenariat limité', detail: `Préserver le camp tout en gagnant ${formatMoney(Math.round(publicityValue * .45))}.`, effects: { popularity: 1, discipline: 1 }, fatigue: eliteBrand ? 6 : 3, readiness: 8, money: Math.round(publicityValue * .45), sponsorship: Math.round(publicityValue * .45), reaction: 'professionalism' },
-          { id: 'sponsor-refuse', title: 'Refuser pour rester entièrement fighter', detail: 'Aucun revenu publicitaire, mais une préparation sportive maximale.', effects: { confidence: 1, discipline: 1 }, fatigue: 0, readiness: 12, reaction: 'ambition' },
+          { id: 'sponsor-refuse', title: 'Refuser pour rester entièrement concentré sur le sport', detail: 'Aucun revenu publicitaire, mais une préparation sportive maximale.', effects: { confidence: 1, discipline: 1 }, fatigue: 0, readiness: 12, reaction: 'ambition' },
         ],
       }
     }
@@ -3078,8 +3108,8 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
   if (forceRecovery || position === 9) {
     return {
       category: 'Récupération',
-      title: forceRecovery ? 'Le prochain combat attend un fighter frais' : 'Récupérer avant la dernière ligne droite',
-      prompt: 'La progression ne compte que si le fighter arrive frais. Comment organisez-vous cette période sans perdre le rythme ?',
+      title: forceRecovery ? 'Le prochain combat exige un combattant reposé' : 'Récupérer avant la dernière ligne droite',
+      prompt: 'La progression ne compte que si le combattant arrive en pleine possession de ses moyens. Comment organiser cette période sans perdre le rythme ?',
       choices: [
         { id: 'recovery-full', title: 'Repos complet et sommeil', detail: 'Faire tomber fortement la fatigue, au prix d’une légère perte de rythme.', effects: { resilience: 1 }, fatigue: -32, readiness: -8 },
         { id: 'recovery-active', title: 'Récupération active encadrée', detail: `Mobilité, soins et analyse vidéo pour ${formatMoney(financial.routineCost)} sans perdre le rythme.`, effects: { fightIq: 1, composure: 1 }, fatigue: -23, readiness: 0, money: -financial.routineCost },
@@ -3105,7 +3135,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
     return {
       category: 'Entraînement',
       title: 'La séance d’opposition',
-      prompt: 'Trois groupes de sparring sont disponibles. Lequel doit pousser votre fighter hors de sa zone de confort ?',
+      prompt: 'Trois groupes de partenaires sont disponibles. Lequel doit pousser votre combattant hors de sa zone de confort ?',
       choices: [
         { id: 'sparring-strength', title: 'Renforcer son identité naturelle', detail: 'Rendre le point fort encore plus difficile à neutraliser.', effects: styleId === 'ground-school' ? { grappling: 2, confidence: 1 } : styleId === 'striking-school' ? { technique: 2, confidence: 1 } : { fightIq: 2, confidence: 1 }, fatigue: 19, readiness: 15 },
         { id: 'sparring-weakness', title: `Travailler la faiblesse : ${weakness}`, detail: 'Accepter une séance difficile pour devenir plus complet.', effects: styleId === 'striking-school' ? { grappling: 2, defense: 1 } : styleId === 'ground-school' ? { technique: 2, defense: 1 } : { athleticism: 2, resilience: 1 }, fatigue: 18, readiness: 14 },
@@ -3131,7 +3161,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
     return {
       category: 'Entraînement',
       title: 'Relier les phases du combat',
-      prompt: 'Le staff veut éviter un fighter performant dans une seule zone mais vulnérable pendant les transitions. Quel enchaînement devient prioritaire ?',
+      prompt: 'L’équipe veut éviter un combattant performant dans une seule phase, mais vulnérable pendant les transitions. Quel enchaînement devient prioritaire ?',
       choices: [
         { id: 'transition-strike-shot', title: 'Frappes vers projection', detail: 'Utiliser le striking pour ouvrir la lutte sans télégraphier l’entrée.', effects: { technique: 1, grappling: 1, fightIq: 1 }, fatigue: 17, readiness: 15 },
         { id: 'transition-cage-ground', title: 'Cage vers contrôle au sol', detail: 'Transformer le clinch en position dominante et empêcher le relevé.', effects: { grappling: 2, defense: 1 }, fatigue: 19, readiness: 15 },
@@ -3324,16 +3354,16 @@ function getLegacyResult(progress: CareerProgress, retirementAge: number) {
       legendPaths,
       title: ultimateRecordEligible ? 'Légende vivante des sports de combat' : 'Icône du crossover',
       description: ultimateRecordEligible
-        ? 'Après avoir dominé le MMA, ce fighter a battu un champion WBC sur douze rounds. Une seconde ceinture UTC reste la seule voie vers la note parfaite.'
+        ? 'Après avoir dominé le MMA, ce combattant a battu un champion de boxe sur douze rounds. Une seconde ceinture UTC reste la seule voie vers la note parfaite.'
         : 'Le gala de boxe reste un exploit mondial, mais le palmarès MMA trop irrégulier empêche de classer cette carrière parmi les ultimes légendes.',
     }
   }
   if (progress.boxingCrossover?.status === 'lost' && !legendPaths.includes('Défi crossover en boxe')) legendPaths.push('Défi crossover en boxe')
 
-  if (score >= 97) return { score, legendPaths, title: 'Ultime légende du sport', description: 'Un règne UTC et plusieurs formes d’excellence ont placé ce fighter au sommet absolu de l’histoire.' }
-  if (score >= 90) return { score, legendPaths, title: 'Fighter légendaire', description: 'Champion ou membre durable de l’élite mondiale, riche et reconnu sur tous les continents.' }
-  if (score >= 80) return { score, legendPaths, title: 'Très bon fighter', description: 'Une présence forte dans les Top 5-10 et une richesse notable bâtie grâce à une carrière internationale.' }
-  if (score >= 70) return { score, legendPaths, title: 'Fighter notable', description: 'Installé parmi les Top 10-15, il a vécu de son art et laissé une trace durable dans sa ligue.' }
+  if (score >= 97) return { score, legendPaths, title: 'Ultime légende du sport', description: 'Un règne à l’UTC et plusieurs exploits majeurs ont placé ce combattant au sommet de l’histoire.' }
+  if (score >= 90) return { score, legendPaths, title: 'Combattant légendaire', description: 'Champion ou membre durable de l’élite mondiale, fortuné et reconnu sur tous les continents.' }
+  if (score >= 80) return { score, legendPaths, title: 'Très bon combattant', description: 'Une présence durable parmi les dix meilleurs et un patrimoine notable acquis au cours d’une carrière internationale.' }
+  if (score >= 70) return { score, legendPaths, title: 'Combattant notable', description: 'Installé durablement parmi les quinze meilleurs, il a vécu de son art et marqué l’histoire de son organisation.' }
   if (score >= 55) return { score, legendPaths, title: 'Professionnel respecté', description: 'Une carrière professionnelle solide, sans atteindre durablement les classements mondiaux.' }
   return { score, legendPaths, title: 'Combattant de circuit', description: 'Une vie de sacrifices et de combats, loin du sommet mais riche d’une expérience que peu de personnes connaissent.' }
 }
@@ -3396,7 +3426,7 @@ export function getCareerBiography(identity: FighterIdentity, background: Backgr
   const formationByStart: Record<string, string[]> = {
     'specialist-school': [
       `Le ${background.amateurStart.title.toLowerCase()} polit ensuite son bagage ${background.style.title.toLowerCase()} dans un environnement où chaque place devait être gagnée.`,
-      `Une structure d’élite transforma ses qualités en exigences quotidiennes et son background ${background.style.title.toLowerCase()} en véritable identité de fighter.`,
+      `Une structure d’élite transforma ses qualités en exigences quotidiennes et son héritage ${background.style.title.toLowerCase()} en véritable identité de combattant.`,
     ],
     'mma-mentor': [
       `Un coach mentor ralentit parfois son impatience, corrigea les détails et lui apprit qu’une carrière se construit autant entre les combats que sous les projecteurs.`,
@@ -3428,7 +3458,7 @@ export function getCareerBiography(identity: FighterIdentity, background: Backgr
   const roots = pickBiographyLine(rootsByOrigin[background.origin.id] ?? rootsByOrigin['classic-training'], seed, 19)
   const entourage = pickBiographyLine(rootsByEntourage[background.entourage.id] ?? rootsByEntourage['quiet-family'], seed, 23)
   const definingMilestone = (progress.personalMilestones ?? []).filter((milestone) => !milestone.startsWith('Expatriation') && !milestone.startsWith('Nouvelle vie')).at(-1)
-  const milestoneSentence = definingMilestone ? ` Un choix résume aussi l’homme derrière le fighter : ${definingMilestone.charAt(0).toLowerCase()}${definingMilestone.slice(1)}.` : ''
+  const milestoneSentence = definingMilestone ? ` Un choix résume aussi la personne derrière le combattant : ${definingMilestone.charAt(0).toLowerCase()}${definingMilestone.slice(1)}.` : ''
 
   const bestVictory = getBestVictory(progress.fightHistory ?? [])
   const totalWins = progress.record.amateurWins + progress.record.proWins
@@ -3443,7 +3473,7 @@ export function getCareerBiography(identity: FighterIdentity, background: Backgr
   const signatureVictory = bestVictory ? ` Sa victoire contre ${bestVictory.opponent}, le ${bestVictory.dateLabel}, par ${bestVictory.method}, demeure l’image que les supporters racontent encore.` : ''
 
   const finalWealth = finances.cash + finances.investments
-  const followers = getFollowerCount(progress.traits.notoriety)
+  const followers = progress.followers ?? getFollowerCount(progress.traits.notoriety)
   const injuries = (progress.injuryHistory ?? []).length
   const closingVariants = legacy.score >= 97
     ? [
@@ -3454,7 +3484,7 @@ export function getCareerBiography(identity: FighterIdentity, background: Backgr
         `Il referma sa carrière avec une note de ${legacy.score}/100, ${formatMoney(finalWealth)} de patrimoine et ${formatFollowerCount(followers)} abonnés. Il ne conquit peut-être pas tous les sommets, mais laissa une histoire que son palmarès seul ne saurait raconter.`,
         `Lorsque la cage se referma une dernière fois, il restait ${formatMoney(finalWealth)} de patrimoine, ${formatFollowerCount(followers)} abonnés et une note de ${legacy.score}/100. Une carrière imparfaite parfois, mais jamais insignifiante.`,
       ]
-  const medicalSentence = injuries > 0 ? ` Son corps porta la mémoire de ${injuries} blessure${injuries > 1 ? 's' : ''} significative${injuries > 1 ? 's' : ''}, chacune surmontée ou apprivoisée.` : ' Son corps fut épargné par les blessures majeures, rare privilège dans une vie de fighter.'
+  const medicalSentence = injuries > 0 ? ` Son corps porta la mémoire de ${injuries} blessure${injuries > 1 ? 's' : ''} significative${injuries > 1 ? 's' : ''}, chacune surmontée ou apprivoisée.` : ' Son corps fut épargné par les blessures majeures, un privilège rare dans la vie d’un combattant.'
 
   return {
     eyebrow: 'LE RÉCIT DERRIÈRE LE PALMARÈS',
@@ -4005,7 +4035,7 @@ function getOpponentScoutHint(archetype: OpponentArchetype) {
   return 'Il ne présente aucune faiblesse évidente. La défense, les contres et l’adaptation de round en round prennent plus de valeur.'
 }
 
-function estimateFightWinChance(
+export function estimateFightWinChance(
   styleId: string,
   domains: ReturnType<typeof getDomains>,
   opponentRating: number,
@@ -4129,6 +4159,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       : progress.stageIndex === 6
         ? utcRank
         : progress.stageIndex >= 7 ? 1 : null
+  const currentLeagueDisplay = `${stage.shortName}${playerLeagueRank !== null ? ` #${playerLeagueRank}` : ''}`
   const currentRankedLeague = getRankedLeague(progress.stageIndex)
   const isCurrentLeagueChampion = Boolean(currentRankedLeague && progress.activeLeagueTitle === currentRankedLeague)
   const starTier = getStarTier(progress.stageIndex, notoriety, wealth, playerLeagueRank, isCurrentLeagueChampion)
@@ -4389,7 +4420,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           eligibility: current.activeLeagueTitle === 'utc' ? 'utc-double-belt' : 'utc-title-failure',
         },
         journal: [
-          `OFFRE BMF · L’UTC propose ${opponent.name} sur cinq rounds pour un cash prize maximal de ${formatUsd(bmfCashPrizeUsd)}. Cette ceinture spéciale est réservée aux Bad Boys.`,
+          `OFFRE BMF · L’UTC propose ${opponent.name} sur cinq rounds pour un cashprize maximal de ${formatUsd(bmfCashPrizeUsd)}. Cette ceinture spéciale est réservée aux Bad Boys.`,
           ...current.journal,
         ].slice(0, 6),
       }
@@ -4402,6 +4433,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
 
   function calculateOpponentRating(current: CareerProgress, adjustment = 0) {
     const trailingLosses = getTrailingLosses(current.recentResults ?? [])
+    if (current.activeContract?.entryPath === 'street-probation' && current.activeContract.completed < 2) {
+      return getStreetProbationOpponentRating(getOverall(current.traits), current.activeContract.completed) + adjustment
+    }
     const livePrivateRank = getPlayerPrivateRank(current.record, current.privateRankingPoints)
     const liveGflRank = getPlayerGflRank(current.gflRankingPoints ?? (current.stageIndex === 5 ? current.privateRankingPoints ?? 0 : 0))
     const liveUtcRank = getPlayerUtcRank(current.utcRankingPoints ?? 0)
@@ -4539,7 +4573,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         kind: 'private-entry',
         source: 'free-agent',
         title: `${organization} ouvre les négociations`,
-        detail: `${market.targetLeague === 'gfl' ? 'La GFL reste en retrait après le refus précédent. ' : ''}Cette ligue privée concurrente offre cinq combats. Le classement sportif reste à reconstruire sous une nouvelle bannière ; attendre davantage expose le fighter à l'inactivité et à une offre moins élevée.`,
+        detail: `${market.targetLeague === 'gfl' ? 'La GFL reste en retrait après le refus précédent. ' : ''}Cette ligue privée concurrente offre cinq combats. Le classement doit être reconstruit sous une nouvelle bannière ; attendre davantage expose le combattant à l’inactivité et à une offre moins avantageuse.`,
         organization,
         proposedFights: 5,
         proposedPurseMultiplier: purseMultiplier,
@@ -4688,7 +4722,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         scheduledMonth = Math.max(scheduledMonth, current.week + 2)
         traits = { ...current.traits, notoriety: clamp(current.traits.notoriety - 2, 0, 100) }
         teamTrust = clamp(teamTrust - 1)
-        journalMessage = `MATCHMAKING PRUDENT · ${selectedProfile.name}, opposition plus abordable, est accepté pour ${getCareerCalendar(scheduledMonth).label}. Le ${getFightPayTerm(Math.round(currentPurse * .82))} est réduit, tout comme la progression possible au classement.`
+        journalMessage = `ADVERSAIRE PLUS ABORDABLE · Le combat contre ${selectedProfile.name} est accepté pour ${getCareerCalendar(scheduledMonth).label}. Le ${getFightPayTerm(Math.round(currentPurse * .82))} est réduit, tout comme la progression possible au classement.`
       }
 
       return {
@@ -4764,7 +4798,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         teamTrust,
         controversy,
         badges: [...(progress.badges ?? []), ...(progress.personalityBadges ?? [])],
-        followers: getFollowerCount(progress.traits.notoriety),
+        followers: progress.followers ?? getFollowerCount(progress.traits.notoriety),
         injuryName: progress.activeInjury?.name ?? null,
       },
     })
@@ -4863,8 +4897,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const inactiveQuarters = current.weeksSinceFight >= 2
         ? Math.max(0, Math.floor((current.weeksSinceFight + monthsPassed) / 3) - Math.floor(current.weeksSinceFight / 3))
         : 0
-      if (inactiveQuarters > 0) {
-        agedTraits.notoriety = clamp(agedTraits.notoriety - inactiveQuarters * (agedTraits.notoriety >= 85 ? 2 : 1), 0, 100)
+      const isPrivateCampDecision = currentQuestion.category === 'Entraînement' || currentQuestion.category === 'Récupération'
+      if (inactiveQuarters >= 2 && !isPrivateCampDecision && current.weeksSinceFight >= 9) {
+        agedTraits.notoriety = clamp(agedTraits.notoriety - (agedTraits.notoriety >= 85 ? 1 : .5), 0, 100)
       }
       const reactionCounts = { ...(current.reactionCounts ?? {}) }
       if (choice.reaction) reactionCounts[choice.reaction] = (reactionCounts[choice.reaction] ?? 0) + 1
@@ -5001,6 +5036,14 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       }
       const buzzBeforeDecay = (current.mediaBuzz ?? 0) + (choice.buzz ?? 0)
       const mediaBuzz = clamp(buzzBeforeDecay > 0 ? buzzBeforeDecay - 1 : buzzBeforeDecay < 0 ? buzzBeforeDecay + 1 : 0, -30, 30)
+      const currentFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
+      const decisionFollowerDelta = getDecisionFollowerDelta({
+        category: currentQuestion.category,
+        notorietyDelta: agedTraits.notoriety - current.traits.notoriety,
+        buzz: choice.buzz ?? 0,
+        stageIndex: current.stageIndex,
+        currentFollowers,
+      })
       const currentFightCampPreparation = current.fightCampPreparation ?? { takedownDefense: 0, lowKickGameplan: 0, opponentPlanChosen: false }
       const tacticalPreparation = choice.tacticalPreparation ?? {}
       const fightCampPreparation: FightCampPreparation = {
@@ -5042,6 +5085,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         injuryHistory: injuryHistory.slice(-12),
         lastInjuryMonth: activeInjury?.diagnosedMonth === nextMonth ? nextMonth : current.lastInjuryMonth,
         mediaBuzz,
+        followers: Math.max(0, currentFollowers + decisionFollowerDelta),
         coachingArc,
         fightCampPreparation,
         traits: agedTraits,
@@ -5105,6 +5149,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             : 'Rayan « Le Mur » Sorel'
         const totalRounds = specialCareerFight === 'street-audition' ? 3 : 1
         const liveDomains = getDomains(nextState.traits)
+        const auditionApproach: StreetAuditionApproach = choice.id === 'street-agent-prepare'
+          ? 'prepare'
+          : choice.id === 'street-agent-entourage'
+            ? 'entourage'
+            : 'instinct'
         return {
           ...nextState,
           phase: 'fight',
@@ -5114,7 +5163,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             opponentRating: specialCareerFight === 'street-origin'
               ? 48 + streetNumber * 4
               : specialCareerFight === 'street-audition'
-                ? Math.max(58, getOverall(nextState.traits) - 2)
+                ? getStreetAuditionOpponentRating(getOverall(nextState.traits), auditionApproach)
                 : Math.max(68, getOverall(nextState.traits) - 3),
             archetype: streetNumber % 2 === 0 ? 'Striker' : 'Lutteur',
             round: 1,
@@ -5136,7 +5185,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               ? `COMBAT DE RUE · ${opponent} vous attend. Aucun résultat n’entrera dans le palmarès amateur officiel.`
               : specialCareerFight === 'street-audition'
                 ? `AUDITION EN CAGE · L’agent veut vérifier votre potentiel face à ${opponent}.`
-                : `RETOUR CLANDESTIN · ${opponent} vous attend pour un cashprice de ${formatMoney(choice.streetCashPrize ?? 0)}.`,
+                : `RETOUR CLANDESTIN · ${opponent} vous attend pour un cashprize de ${formatMoney(choice.streetCashPrize ?? 0)}.`,
             ...nextState.journal,
           ].slice(0, 6),
         }
@@ -5313,10 +5362,15 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           ...titleStateFor(null),
           stageIndex: 3,
           scheduledFightMonth: current.week + getFightCadence(3, null).minMonthsBetweenFights,
-          activeContract: { league: 'national', organization: offer.organization ?? leagueRoute.proNational, cycle: nextCycle, totalFights, completed: 0, wins: 0, losses: 0, purseMultiplier: normalizeContractPurseMultiplier(offer.proposedPurseMultiplier) },
+          activeContract: { league: 'national', organization: offer.organization ?? leagueRoute.proNational, cycle: nextCycle, totalFights, completed: 0, wins: 0, losses: 0, purseMultiplier: normalizeContractPurseMultiplier(offer.proposedPurseMultiplier), entryPath: offer.entryPath },
           pendingContractOffer: null,
           contractMarket: null,
-          journal: [`CONTRAT SIGNÉ · ${offer.organization ?? leagueRoute.proNational} · ${totalFights} combats · ${formatGuaranteedFightPay(offer.proposedPursePerFight ?? getFightPurse(3, current.traits.notoriety, current.record, current.careerStats))} par combat.`, ...current.journal].slice(0, 6),
+          scheduledOpponent: null,
+          scheduledOpponentRating: null,
+          scheduledFightType: null,
+          journal: [offer.entryPath === 'street-probation'
+            ? `CONTRAT PROBATOIRE SIGNÉ · ${offer.organization ?? leagueRoute.proNational} · les deux premières oppositions seront adaptées à la transition depuis la rue avant l’accès normal au roster.`
+            : `CONTRAT SIGNÉ · ${offer.organization ?? leagueRoute.proNational} · ${totalFights} combats · ${formatGuaranteedFightPay(offer.proposedPursePerFight ?? getFightPurse(3, current.traits.notoriety, current.record, current.careerStats))} par combat.`, ...current.journal].slice(0, 6),
         }
       }
       if (offer.kind === 'private-entry' || offer.kind === 'private-renewal') {
@@ -5459,17 +5513,17 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           ...current,
           pendingContractOffer: null,
           utcApproachCooldownUntil: Math.max(current.utcApproachCooldownUntil ?? 0, current.week + 9),
-          journal: [`Offre de ${offer.organization ?? leagueRoute.proNational} refusée : le fighter reste amateur. Aucun nouveau contrat professionnel ne sera présenté avant au moins neuf mois et de nouveaux résultats.`, ...current.journal].slice(0, 6),
+          journal: [`Offre de ${offer.organization ?? leagueRoute.proNational} refusée : le combattant reste amateur. Aucun nouveau contrat professionnel ne sera présenté avant au moins neuf mois et de nouveaux résultats.`, ...current.journal].slice(0, 6),
         }
       }
       if (offer.kind === 'national-renewal') {
-        return enterContractMarket(current, 'national', `RENOUVELLEMENT REFUSÉ · Le fighter quitte ${offer.organization ?? leagueRoute.proNational} sans signer ailleurs automatiquement.`, offer)
+        return enterContractMarket(current, 'national', `RENOUVELLEMENT REFUSÉ · Le combattant quitte ${offer.organization ?? leagueRoute.proNational} sans rejoindre automatiquement une autre organisation.`, offer)
       }
       if (offer.kind === 'private-entry') {
         return enterContractMarket(current, 'national', `OFFRE REFUSÉE · ${offer.organization ?? leagueRoute.proPrivate} est écartée. Le contrat national arrivé à terme n’est pas renouvelé automatiquement.`, offer)
       }
       if (offer.kind === 'private-renewal') {
-        return enterContractMarket(current, 'private', `RENOUVELLEMENT REFUSÉ · Le fighter quitte ${offer.organization ?? leagueRoute.proPrivate} et négocie avec une ligue privée concurrente.`, offer)
+        return enterContractMarket(current, 'private', `RENOUVELLEMENT REFUSÉ · Le combattant quitte ${offer.organization ?? leagueRoute.proPrivate} et négocie avec une ligue privée concurrente.`, offer)
       }
       if (offer.kind === 'gfl-buyout') {
         return {
@@ -5508,7 +5562,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             utcApproachCooldownUntil: current.week + 12,
             journal: [
               `CHOIX GFL · L’offre UTC est refusée. Nouveau contrat de cinq combats à ${formatGuaranteedFightPay(offer.alternativePursePerFight)} par sortie pour viser ou défendre la ceinture GFL.`,
-              'CONTREPARTIE · Le fighter conserve de meilleurs revenus immédiats, mais renonce provisoirement à l’exposition mondiale de l’UTC.',
+              'CONTREPARTIE · Le combattant conserve de meilleurs revenus immédiats, mais renonce provisoirement à l’exposition mondiale offerte par l’UTC.',
               ...current.journal,
             ].slice(0, 6),
           }
@@ -5516,16 +5570,16 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         return enterContractMarket(current, 'gfl', 'OFFRE UTC REFUSÉE · Le contrat GFL est terminé ; un éventuel retour en GFL devra lui aussi être négocié et accepté.', offer)
       }
       if (offer.kind === 'utc-renewal') {
-        return enterContractMarket(current, 'utc', 'RENOUVELLEMENT UTC REFUSÉ · Le fighter devient agent libre. Aucune autre organisation ne le signe automatiquement.', offer)
+        return enterContractMarket(current, 'utc', 'RENOUVELLEMENT UTC REFUSÉ · Le combattant devient agent libre. Aucune autre organisation ne le recrute automatiquement.', offer)
       }
       return enterContractMarket(
         current,
         offer.kind === 'gfl-renewal' ? 'gfl' : 'private',
         offer.kind === 'gfl-renewal'
-          ? 'RENOUVELLEMENT GFL REFUSÉ · Le fighter devient agent libre. Aucun retour en ligue privée n’est déclenché automatiquement.'
+          ? 'RENOUVELLEMENT GFL REFUSÉ · Le combattant devient agent libre. Aucun retour en ligue privée n’est déclenché automatiquement.'
           : offer.kind === 'gfl-relegation'
             ? 'OFFRE DE RELANCE REFUSÉE · La GFL est écartée ; aucune ligue privée ne sera signée sans accord du joueur.'
-            : 'OFFRE GFL REFUSÉE · Le contrat privé est arrivé à terme et le fighter teste désormais le marché.',
+            : 'OFFRE GFL REFUSÉE · Le contrat privé est arrivé à terme et le combattant étudie désormais les offres du marché.',
         offer,
       )
     })
@@ -5696,17 +5750,21 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           ? won ? 'Victoire aux points' : 'Défaite aux points'
           : won ? `Décision ${playerRounds}-${opponentRounds}` : `Décision ${opponentRounds}-${playerRounds}`
       if (fight.specialCareerFight) {
-        const previousFollowers = getFollowerCount(current.traits.notoriety)
+        const previousFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
         const notorietyGain = fight.specialCareerFight === 'street-origin'
           ? won ? 7 : 3
           : fight.specialCareerFight === 'street-audition'
             ? won ? 7 : 2
             : won ? 10 : 5
+        const streetTechniqueGain = fight.specialCareerFight === 'street-return' ? 0 : won ? .8 : .45
         const traits = {
           ...traitsAfterRound,
+          technique: clamp(traitsAfterRound.technique + streetTechniqueGain, 25, 95),
+          fightIq: clamp(traitsAfterRound.fightIq + (won ? .75 : .5), 25, 95),
+          defense: clamp(traitsAfterRound.defense + (won ? .7 : .45), 25, 95),
           notoriety: clamp(traitsAfterRound.notoriety + notorietyGain, 0, 100),
           confidence: clamp(traitsAfterRound.confidence + (won ? 2 : -1), 25, 95),
-          resilience: clamp(traitsAfterRound.resilience + (won ? 1 : 2), 25, 95),
+          resilience: clamp(traitsAfterRound.resilience + (won ? 1.5 : 2), 25, 95),
         }
         const streetRecord = { ...(current.streetRecord ?? { wins: 0, losses: 0 }) }
         if (fight.specialCareerFight !== 'street-audition') {
@@ -5736,28 +5794,43 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           declinedOrganizations: current.activeContract?.organization ? [current.activeContract.organization] : [],
           leagueCooldowns: {},
         } : current.contractMarket ?? null
-        const proposedPurseMultiplier = won ? 1 : .82
-        const pendingContractOffer: ContractOffer | null = fight.specialCareerFight === 'street-audition'
+        const proposedPurseMultiplier = 1
+        const pendingContractOffer: ContractOffer | null = fight.specialCareerFight === 'street-audition' && won
           ? {
               kind: 'national-entry',
-              title: won ? 'L’agent transforme l’audition en contrat professionnel' : 'L’agent propose un contrat professionnel probatoire',
-              detail: won
-                ? `Votre victoire dans une vraie cage confirme le potentiel observé dans la rue. ${leagueRoute.proNational} propose cinq combats professionnels.`
-                : `La défaite révèle des lacunes, mais l’agent croit au potentiel brut. ${leagueRoute.proNational} propose cinq combats moins rémunérés avec une obligation de résultat.`,
+              title: 'L’agent transforme l’audition en contrat professionnel probatoire',
+              detail: `Votre victoire dans une vraie cage confirme le potentiel observé dans la rue. ${leagueRoute.proNational} propose cinq combats professionnels ; les deux premières oppositions seront calibrées pour votre transition avant l’accès normal au roster.`,
               organization: leagueRoute.proNational,
               proposedFights: 5,
               proposedPurseMultiplier,
               proposedPursePerFight: Math.round(getFightPurse(3, traits.notoriety, current.record, current.careerStats) * proposedPurseMultiplier),
+              entryPath: 'street-probation',
             }
-          : current.pendingContractOffer ?? null
-        const followersGained = getFollowerCount(traits.notoriety) - previousFollowers
+          : fight.specialCareerFight === 'street-audition'
+            ? null
+            : current.pendingContractOffer ?? null
+        const followersGained = getFightFollowerDelta({
+          stageIndex: current.stageIndex,
+          currentFollowers: previousFollowers,
+          won,
+          finish,
+          spectacular: Boolean(finish && scenario.spectacular),
+          specialFight: fight.specialCareerFight,
+        })
         return {
           ...current,
           phase: 'result',
           week: current.week + 1,
-          weeksSinceFight: fight.specialCareerFight === 'street-return' ? 0 : current.weeksSinceFight + 1,
+          weeksSinceFight: 0,
+          stageIndex: fight.specialCareerFight === 'street-audition' && !won ? 0 : current.stageIndex,
+          scheduledFightMonth: fight.specialCareerFight === 'street-audition' && !won ? current.week + 5 : current.scheduledFightMonth,
+          scheduledOpponent: fight.specialCareerFight === 'street-audition' ? null : current.scheduledOpponent,
+          scheduledOpponentRating: fight.specialCareerFight === 'street-audition' ? null : current.scheduledOpponentRating,
+          scheduledFightType: fight.specialCareerFight === 'street-audition' ? null : current.scheduledFightType,
+          opponentAnnouncementDelay: fight.specialCareerFight === 'street-audition' && !won ? 2 : current.opponentAnnouncementDelay,
           streetRecord,
           traits,
+          followers: Math.max(0, previousFollowers + followersGained),
           finances,
           activeContract: contractKicked ? null : current.activeContract,
           activeLeagueTitle: contractKicked ? null : current.activeLeagueTitle,
@@ -5765,8 +5838,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           pendingContractOffer,
           teamTrust: clamp((current.teamTrust ?? 65) + (fight.specialCareerFight === 'street-return' ? contractKicked ? -18 : -5 : won ? 2 : -1)),
           controversy: clamp((current.controversy ?? 0) + (fight.specialCareerFight === 'street-return' ? contractKicked ? 22 : 8 : 5)),
-          fatigue: clamp(current.fatigue * .45 + (fight.specialCareerFight === 'street-origin' ? 25 : 20) + (won ? 0 : 7)),
-          readiness: Math.max(5, current.readiness - 12),
+          fatigue: clamp(current.fatigue * (fight.specialCareerFight === 'street-audition' ? .3 : .45) + (fight.specialCareerFight === 'street-origin' ? 22 : 14) + (won ? 0 : 5)),
+          readiness: fight.specialCareerFight === 'street-audition' ? Math.max(38, current.readiness - 8) : Math.max(5, current.readiness - 10),
           fightHistory: [...(current.fightHistory ?? []), {
             id: `street-${current.week}-${fight.opponent}`,
             dateMonth: current.week,
@@ -5795,8 +5868,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           },
           journal: [
             `${won ? 'VICTOIRE' : 'DÉFAITE'} ${fight.specialCareerFight === 'street-audition' ? 'EN CAGE' : 'CLANDESTINE'} · ${fight.opponent} · ${method}.`,
+            ...(fight.specialCareerFight === 'street-audition' && !won ? ['PASSERELLE AMATEUR · L’agent refuse de vous brûler : quatre mois de préparation précèdent une entrée accélérée sur le circuit amateur officiel.'] : []),
+            ...(fight.specialCareerFight === 'street-audition' && won ? ['CONTRAT PROBATOIRE · La victoire ouvre cinq combats professionnels, dont deux oppositions adaptées à la transition depuis la rue.'] : []),
+            ...(fight.specialCareerFight !== 'street-return' ? ['EXPÉRIENCE BRUTE · Chaque affrontement améliore légèrement la défense, le Fight IQ et la technique réelle.'] : []),
             `ABONNÉS · +${formatFollowerCount(followersGained)} après la diffusion des images.`,
-            ...(cashPrize > 0 ? [`CASHPRICE CLANDESTIN · ${formatMoney(cashPrize)} versés hors contrat.`] : []),
+            ...(cashPrize > 0 ? [`CASHPRIZE CLANDESTIN · ${formatMoney(cashPrize)} versés hors contrat.`] : []),
             ...(contractConsequence ? [`CONSÉQUENCE CONTRACTUELLE · ${contractConsequence}`] : []),
             ...current.journal,
           ].slice(0, 6),
@@ -5904,7 +5980,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             pendingContractOffer = {
               kind: 'private-entry',
               title: `${leagueRoute.proPrivate} transmet une offre`,
-              detail: `Le bilan de contrat ${updatedContract.wins}-${updatedContract.losses} ouvre cinq combats dans la ligue privée. Refuser ne renouvelle pas le contrat national arrivé à terme : le fighter devient agent libre.`,
+              detail: `Le bilan de contrat ${updatedContract.wins}-${updatedContract.losses} ouvre la porte à cinq combats dans la ligue privée. En cas de refus, le contrat national arrivé à terme ne sera pas renouvelé : le combattant deviendra agent libre.`,
               organization: leagueRoute.proPrivate,
               proposedFights: 5,
               proposedPurseMultiplier: 1,
@@ -5941,7 +6017,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           nextActiveContract = { league: 'national', organization: semiProOrganization, cycle: (current.activeContract.cycle ?? 1) + 1, totalFights: 3, completed: 0, wins: 0, losses: 0, purseMultiplier: .58 }
           pendingContractOffer = null
           regionalRebuildFailures = 0
-          contractJournal.push(`SURVIE SEMI-PRO · Après trois reconstructions manquées, aucun contrat majeur n’arrive. Le fighter poursuit au ${semiProOrganization}, moins rémunérateur, pour tenter de relancer sa carrière.`)
+          contractJournal.push(`SURVIE SEMI-PRO · Après trois tentatives de relance infructueuses, aucune grande organisation ne se manifeste. Le combattant poursuit au ${semiProOrganization}, moins rémunérateur, pour tenter de relancer sa carrière.`)
         }
       }
 
@@ -6247,7 +6323,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             pendingContractOffer = {
               kind: 'gfl-relegation',
               title: 'L’UTC ne renouvelle pas le contrat',
-              detail: `Le cycle se termine à ${updatedContract.wins}-${updatedContract.losses} (${Math.round(contractWinRate * 100)} %). La direction pousse le fighter vers la sortie, mais la GFL lui offre cinq combats pour rebondir.`,
+              detail: `Le cycle se termine sur un bilan de ${updatedContract.wins}-${updatedContract.losses} (${Math.round(contractWinRate * 100)} % de victoires). La direction pousse le combattant vers la sortie, mais la GFL lui offre cinq combats pour rebondir.`,
               organization: 'GFL · Global Fighters League',
               proposedFights: 5,
               proposedPurseMultiplier: 1,
@@ -6315,9 +6391,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           defenses: 0,
         })
         championshipLegacyEvents.push('L’UTC vous couronne officiellement « Baddest Motherfucker » devant le monde entier.')
-        contractJournal.push(`BMF REMPORTÉE · Titre spécial « Baddest Motherfucker » et cash prize de ${formatUsd(fight.specialCashPrizeUsd ?? bmfCashPrizeUsd)}.`)
+        contractJournal.push(`BMF REMPORTÉE · Titre spécial « Baddest Motherfucker » et cashprize de ${formatUsd(fight.specialCashPrizeUsd ?? bmfCashPrizeUsd)}.`)
       } else if (isBmfFight && !won) {
-        contractJournal.push('BMF PERDUE · La ceinture spéciale échappe au fighter, sans modifier son classement ni une éventuelle ceinture UTC classique.')
+        contractJournal.push('BMF PERDUE · La ceinture spéciale échappe au combattant, sans modifier son classement ni une éventuelle ceinture UTC classique.')
       } else if (fight.championshipLeague && won && !fight.titleDefense) {
         const beltName = fight.championshipName ?? 'Ceinture professionnelle MMA'
         if (!belts.includes(beltName)) belts.push(beltName)
@@ -6419,6 +6495,18 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         : Math.round(rawFightTeamTrustDelta * fightIdentity.teamTrustPenalty)
       const legendaryMomentumGained = won && !isBmfFight && (fight.format === 'major' || fight.format === 'title' || Boolean(championshipWon)) ? 1 : 0
       const legendaryMomentum = Math.min(3, (current.legendaryMomentum ?? 0) + legendaryMomentumGained)
+      const currentFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
+      const followersGained = getFightFollowerDelta({
+        stageIndex: current.stageIndex,
+        currentFollowers,
+        won,
+        titleFight: Boolean(fight.championshipLeague) || fight.format === 'title' || isBmfFight,
+        titleDefense: Boolean(fight.titleDefense),
+        championshipWon: Boolean(championshipWon || specialChampionshipWon),
+        finish,
+        spectacular: Boolean(finish && scenario.spectacular),
+        specialChampionship: isBmfFight ? 'bmf' : undefined,
+      })
 
       return {
         ...current,
@@ -6477,6 +6565,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         developmentRate: nextDevelopmentRate,
         legendaryMomentum,
         traits,
+        followers: Math.max(0, currentFollowers + followersGained),
         controversy: clamp((current.controversy ?? 0) - 2),
         teamTrust: clamp((current.teamTrust ?? 65) + fightTeamTrustDelta),
         fatigue: clamp(current.fatigue * .35 + nextCadence.postFightFatigue + (fight.totalRounds >= 5 ? 6 : fight.totalRounds >= 3 ? 4 : 0) + (won ? 0 : 5)),
@@ -6508,7 +6597,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           championshipLegacyEvents,
           specialChampionshipWon,
           specialCashPrizeUsd: isBmfFight ? fight.specialCashPrizeUsd ?? bmfCashPrizeUsd : undefined,
-          followersGained: getFollowerCount(traits.notoriety) - getFollowerCount(current.traits.notoriety),
+          followersGained,
         },
         journal: [
           `${won ? 'Victoire' : 'Défaite'} contre ${fight.opponent} · ${method}.`,
@@ -6562,6 +6651,14 @@ export default function MmaCareerGame({ identity, style, physical, background, i
 
       const personalityBadges = ['Bad Boy', ...(current.personalityBadges ?? []).filter((badge) => badge !== 'Bad Boy')].slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
       const badges = [...new Set([...(current.badges ?? []), 'KO de la soirée'])]
+      const currentFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
+      const followersGained = getDecisionFollowerDelta({
+        category: 'Événement spécial',
+        notorietyDelta: 8,
+        buzz: 14,
+        stageIndex: current.stageIndex,
+        currentFollowers,
+      })
       return {
         ...current,
         phase: 'nightclub-result',
@@ -6569,6 +6666,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         personalityBadges,
         badges,
         traits: { ...current.traits, notoriety: clamp(current.traits.notoriety + 8), confidence: clamp(current.traits.confidence + 5), discipline: clamp(current.traits.discipline - 4) },
+        followers: Math.max(0, currentFollowers + followersGained),
         controversy: clamp((current.controversy ?? 0) + 24),
         teamTrust: clamp((current.teamTrust ?? 65) - 10),
         mediaBuzz: 14,
@@ -6597,7 +6695,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         ...current,
         phase: 'boxing-camp',
         boxingCrossover: { ...current.boxingCrossover, status: 'camp', campStep: 0 },
-        journal: [`CONTRAT SIGNÉ · Cash prize garanti de ${formatUsd(current.boxingCrossover.purseUsd)} pour affronter ${current.boxingCrossover.opponent} sur douze rounds.`, ...current.journal].slice(0, 6),
+        journal: [`CONTRAT SIGNÉ · Cashprize garanti de ${formatUsd(current.boxingCrossover.purseUsd)} pour affronter ${current.boxingCrossover.opponent} sur douze rounds.`, ...current.journal].slice(0, 6),
       }
     })
   }
@@ -6609,7 +6707,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         ...current,
         phase: 'retired',
         boxingCrossover: { ...current.boxingCrossover, status: 'declined' },
-        journal: ['CROSSOVER REFUSÉ · Le fighter termine sa carrière au sommet du MMA et protège son héritage.', ...current.journal].slice(0, 6),
+        journal: ['GALA DE BOXE REFUSÉ · Le combattant termine sa carrière au sommet du MMA et protège son héritage.', ...current.journal].slice(0, 6),
       }
     })
   }
@@ -6737,7 +6835,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         text: wonRound
           ? choice === situation.best
             ? 'La lecture est juste : le plan neutralise le champion et vole nettement la reprise.'
-            : 'Le choix fonctionne malgré le danger. Les coups les plus propres sont pour votre fighter.'
+            : 'Le choix fonctionne malgré le danger. Votre combattant porte les coups les plus nets.'
           : choice === situation.worst
             ? 'Le champion attendait exactement cette réponse et punit les ouvertures avec son expérience de boxeur pur.'
             : 'La reprise reste compétitive, mais le champion touche plus proprement et marque les juges.',
@@ -6773,6 +6871,15 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const currentStats = current.careerStats ?? { peakStageIndex: current.stageIndex, bestPrivateRank: null, belts: [], titleDefenses: 0, sponsorshipIncome: 0, biggestPurse: 0 }
       const livingLegendBadge = 'Légende vivante'
       const badges = won && !(current.badges ?? []).includes(livingLegendBadge) ? [...(current.badges ?? []), livingLegendBadge] : current.badges ?? []
+      const currentFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
+      const followersGained = getFightFollowerDelta({
+        stageIndex: 8,
+        currentFollowers,
+        won,
+        titleFight: true,
+        championshipWon: won,
+        specialFight: 'boxing-gala',
+      })
       const milestone = won
         ? `Victoire crossover contre ${crossover.opponent}, champion ${crossover.division}`
         : `Combat crossover en douze rounds contre ${crossover.opponent}`
@@ -6801,13 +6908,14 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           cash: currentFinances.cash + crossover.purseEur,
           careerEarnings: currentFinances.careerEarnings + crossover.purseEur,
         },
+        followers: Math.max(0, currentFollowers + followersGained),
         careerStats: { ...currentStats, biggestPurse: Math.max(currentStats.biggestPurse, crossover.purseEur) },
         badges,
         legendaryMomentum: Math.min(3, remainingMomentum + (won ? 1 : 0)),
         personalMilestones: [...(current.personalMilestones ?? []), milestone].slice(-12),
         journal: [
           `${won ? 'EXPLOIT MONDIAL' : 'DÉFI ACHEVÉ'} · ${roundsWon}-${12 - roundsWon} rounds sur la carte interne contre ${crossover.opponent}.`,
-          `CASH PRIZE CROSSOVER · ${formatUsd(crossover.purseUsd)} versés (${formatMoney(crossover.purseEur)} comptabilisés dans la carrière).`,
+          `CASHPRIZE DU GALA · ${formatUsd(crossover.purseUsd)} versés (${formatMoney(crossover.purseEur)} comptabilisés dans la carrière).`,
           ...(won ? ['TITRE HONORIFIQUE · Légende vivante des sports de combat.', 'ÉLAN LÉGENDAIRE · Le triomphe au gala recharge 1 point d’élan pour la quête de la seconde ceinture.'] : []),
           ...(canSpendMomentum ? ['ÉLAN CONSOMMÉ · L’expérience a verrouillé un round décisif du gala.'] : []),
           ...current.journal,
@@ -6994,6 +7102,16 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const purse = [2_000_000, 4_000_000, 10_000_000][challenge.fightIndex] * (won ? 2 : 1)
       const finances = current.finances ?? { cash: 0, careerEarnings: 0, careerExpenses: 0, investments: 0 }
       const nextFinances = { ...finances, cash: finances.cash + purse, careerEarnings: finances.careerEarnings + purse }
+      const currentFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
+      const followersGained = getFightFollowerDelta({
+        stageIndex: 8,
+        currentFollowers,
+        won,
+        titleFight: challenge.fightIndex === 2,
+        championshipWon: won && challenge.fightIndex === 2,
+        specialFight: challenge.fightIndex === 2 ? 'double-title' : undefined,
+      })
+      const followers = Math.max(0, currentFollowers + followersGained)
       const weightFightEntry: FightHistoryEntry = {
         id: `weight-${current.week}-${challenge.fightIndex}-${opponent.name}`,
         dateMonth: current.week,
@@ -7017,6 +7135,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           week: current.week + 1,
           record,
           finances: nextFinances,
+          followers,
           fightHistory: [...(current.fightHistory ?? []), weightFightEntry],
           weightClassChallenge: { ...challenge, status: 'lost', rounds, playerEnergy, opponentEnergy, lastFightWon: false },
           legendaryMomentum: remainingMomentum,
@@ -7032,6 +7151,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           week: current.week + 1,
           record,
           finances: nextFinances,
+          followers,
           fightHistory: [...(current.fightHistory ?? []), weightFightEntry],
           weightClassChallenge: { ...challenge, status: 'between', currentRank: nextRank, rounds, playerEnergy, opponentEnergy, lastFightWon: true },
           legendaryMomentum: Math.min(3, remainingMomentum + 1),
@@ -7055,6 +7175,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         activeLeagueTitle: 'utc',
         record,
         finances: nextFinances,
+        followers,
         fightHistory: [...(current.fightHistory ?? []), weightFightEntry],
         badges,
         legendaryMomentum: Math.min(3, remainingMomentum + 1),
@@ -7103,14 +7224,14 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           <div>
             <span>FIGHTER CAREER · MMA</span>
             <strong>{formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname)}</strong>
-            <small>{progress.weightClassChallenge && ['weight-camp', 'weight-fight', 'weight-result'].includes(progress.phase) ? progress.weightClassChallenge.targetDivisionTitle : physical.weightClass.title} · {style.shortName} · {stage.shortName} · {careerDate.label}</small>
+            <small>{progress.weightClassChallenge && ['weight-camp', 'weight-fight', 'weight-result'].includes(progress.phase) ? progress.weightClassChallenge.targetDivisionTitle : physical.weightClass.title} · {style.shortName} · {currentLeagueDisplay} · {careerDate.label}</small>
           </div>
         </div>
         <div className="mma-top-stats">
           <span><small>ÂGE</small><b>{age} ans</b></span>
           <span><small>PALMARÈS</small><b>{totalWins}-{totalLosses}</b></span>
           <span><small>NIVEAU</small><b>{overall}</b></span>
-          <span className="mma-top-stat-followers"><small>ABONNÉS</small><b>{formatFollowerCount(getFollowerCount(notoriety))}</b></span>
+          <span className="mma-top-stat-followers"><small>ABONNÉS</small><b>{formatFollowerCount(progress.followers ?? getFollowerCount(notoriety))}</b></span>
           <span className="mma-top-stat-resource"><small>PRÉPARATION</small><b>{Math.round(progress.readiness)}%</b></span>
           <span className="mma-top-stat-resource"><small>FATIGUE</small><b className={progress.fatigue > 60 ? 'decline' : ''}>{Math.round(progress.fatigue)}%</b></span>
           {(progress.legendaryMomentum ?? 0) > 0 ? <span className="mma-top-stat-momentum"><small>ÉLAN</small><b>{progress.legendaryMomentum}/3</b></span> : null}
@@ -7157,12 +7278,12 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               <div>
                 <span className="mma-kicker">CAMP · {campCity.toUpperCase()} · {careerDate.label.toUpperCase()}</span>
                 <h1>Piloter la progression</h1>
-                <p>{isFreeAgent ? `Cette décision couvre les ${currentDecisionMonths} prochains mois de négociation. Le fighter reste sans combat tant qu'aucun contrat n'est signé.` : `Cette décision couvre les ${currentDecisionMonths} prochains mois et s’arrête à la date contractuelle du combat.`}</p>
+                <p>{isFreeAgent ? `Cette décision couvre les ${currentDecisionMonths} prochains mois de négociation. Le combattant restera sans combat tant qu’aucun contrat ne sera signé.` : `Cette décision couvre les ${currentDecisionMonths} prochains mois et s’arrête à la date prévue du combat.`}</p>
               </div>
               <div className="mma-fight-readiness">
                 <small>PRÉPARATION</small>
                 <strong>{Math.round(progress.readiness)}%</strong>
-          <span>{pendingContractOffer ? 'Décision contractuelle requise' : bmfOfferPending ? 'Décision requise · ceinture BMF' : fightOfferAvailable ? 'Réponse au matchmaking requise' : isFreeAgent ? `Marché ouvert · ${monthsUntilContractOffer} mois et ${contractMarket?.questionsBeforeNextOffer ?? 0} décisions minimum` : `Combat fixé en ${scheduledFightDate.month} ${scheduledFightDate.year}`}</span>
+          <span>{pendingContractOffer ? 'Décision contractuelle requise' : bmfOfferPending ? 'Décision requise · ceinture BMF' : fightOfferAvailable ? 'Réponse à l’offre de combat requise' : isFreeAgent ? `Marché ouvert · ${monthsUntilContractOffer} mois et ${contractMarket?.questionsBeforeNextOffer ?? 0} décisions minimum` : `Combat fixé en ${scheduledFightDate.month} ${scheduledFightDate.year}`}</span>
               </div>
             </div>
 
@@ -7237,7 +7358,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                   <span><small>ADVERSAIRE</small><strong>{progress.bmfArc.opponent.name}</strong></span>
                   <span><small>PROFIL</small><strong>{progress.bmfArc.opponent.archetype} · {progress.bmfArc.opponent.record}</strong></span>
                   <span><small>FORMAT</small><strong>5 rounds · titre spécial</strong></span>
-                  <span><small>CASH PRIZE MAXIMAL</small><strong>{formatUsd(progress.bmfArc.cashPrizeUsd)}</strong></span>
+                  <span><small>CASHPRIZE MAXIMAL</small><strong>{formatUsd(progress.bmfArc.cashPrizeUsd)}</strong></span>
                   <em>{formatUsd(progress.bmfArc.cashPrizeUsd / 2)} garantis · même somme en prime de victoire · sponsors séparés. Le résultat ne modifie pas le classement UTC.</em>
                 </div>
                 <div>
@@ -7288,7 +7409,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             {showFinancialNarrativeVisual && financialNarrativeVisual ? (
               <section className="mma-wealth-scene" style={{ '--wealth-scene': `url(${financialNarrativeVisual})` } as CSSProperties}>
                 <div className="mma-wealth-scene-copy">
-                  <span>PATRIMOINE TOTAL DU FIGHTER</span>
+                  <span>PATRIMOINE TOTAL DU COMBATTANT</span>
                   <strong>{formatMoney(wealth)}</strong>
                   <small>Trésorerie {formatMoney(finances.cash)} · investissements {formatMoney(finances.investments)} · revenus de carrière {formatMoney(finances.careerEarnings)}</small>
                 </div>
@@ -7410,7 +7531,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
 
           <aside className={`mma-journal ${showCareerFile ? 'is-open' : ''}`} aria-hidden={!showCareerFile}>
             <button type="button" className="mma-file-close" onClick={() => setShowCareerFile(false)}>Fermer ×</button>
-            <span className="mma-kicker">COCKPIT DU FIGHTER</span>
+            <span className="mma-kicker">TABLEAU DE BORD DU COMBATTANT</span>
             <section className="mma-league-card mma-league-card-compact">
               <span className="mma-kicker">LIGUE ACTUELLE</span>
               <strong>{currentLeagueName}</strong>
@@ -7459,7 +7580,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               <span><small>NOTORIÉTÉ</small><b>{displayedNotoriety}</b></span>
               <i><b style={{ width: `${notoriety}%` }} /></i>
               <small>{getNotorietyLabel(notoriety)} · controverse {Math.round(controversy)} · {(progress.mediaBuzz ?? 0) > 0 ? `buzz +${Math.round(progress.mediaBuzz ?? 0)}` : (progress.mediaBuzz ?? 0) < 0 ? `bad buzz ${Math.round(progress.mediaBuzz ?? 0)}` : 'actualité neutre'}</small>
-              <small>{formatFollowerCount(getFollowerCount(notoriety))} abonnés</small>
+              <small>{formatFollowerCount(progress.followers ?? getFollowerCount(notoriety))} abonnés</small>
             </div>
             <div className={`mma-cadence-card cadence-${stage.tier}`}>
               <div><span>RYTHME DE COMBAT</span><strong>{cadence.label}</strong><small>{fightsInLast12Months}/{cadence.maxFightsPer12Months} combats sur 12 mois · intervalle minimum {cadence.minMonthsBetweenFights} mois</small></div>
@@ -7577,7 +7698,7 @@ function BoxingCrossoverOffer({ identity, crossover, onAccept, onDecline }: { id
         <b>12 ROUNDS</b>
         <div><small>{crossover.division.toUpperCase()}</small><strong>{crossover.opponent}</strong><span>{crossover.opponentRecord}</span></div>
       </div>
-      <div className="mma-boxing-money"><small>CASH PRIZE GARANTI</small><strong>{formatUsd(crossover.purseUsd)}</strong><span>Contrat exceptionnel · Las Vegas · règles de boxe anglaise</span></div>
+      <div className="mma-boxing-money"><small>CASHPRIZE GARANTI</small><strong>{formatUsd(crossover.purseUsd)}</strong><span>Contrat exceptionnel · Las Vegas · règles de boxe anglaise</span></div>
       <p>Accepter ouvre un camp spécial de six mois en trois décisions, puis un combat intégral en douze rounds. La victoire débloque le titre rarissime <strong>« Légende vivante »</strong>. Une défaite ne retire aucun titre MMA, mais l’exploit restera inachevé.</p>
       <div className="mma-boxing-actions">
         <button type="button" onClick={onAccept}>Signer le crossover historique</button>
@@ -7609,7 +7730,7 @@ function BoxingCampScreen({ identity, crossover, legendaryMomentum, onSpendMomen
           </button>
         ))}
       </div>
-      <small className="mma-boxing-camp-note">{identity.lastName} affrontera ensuite {crossover.opponent} sans possibilité de revenir au MMA.</small>
+      <small className="mma-boxing-camp-note">{identity.lastName} affrontera ensuite {crossover.opponent}. Une fois ce défi commencé, il ne sera plus possible de revenir à la préparation MMA.</small>
     </section>
   )
 }
@@ -7650,7 +7771,7 @@ function BoxingFightScreen({ identity, crossover, legendaryMomentum, onChoose }:
           return <span className={result ? result.won ? 'won' : 'lost' : index + 1 === crossover.round ? 'current' : ''} key={index}>R{index + 1}</span>
         })}
       </div>
-      {lastRound ? <div className="mma-last-round"><p>{lastRound.text}</p><strong>Round {lastRound.round} · {lastRound.won ? '10-9 pour votre fighter' : '9-10 pour le champion'}</strong></div> : null}
+      {lastRound ? <div className="mma-last-round"><p>{lastRound.text}</p><strong>Round {lastRound.round} · {lastRound.won ? '10-9 pour votre combattant' : '9-10 pour le champion'}</strong></div> : null}
       <div className="mma-round-question">
         <span className="mma-kicker">LECTURE DU ROUND</span>
         <h2>{situation.prompt}</h2>
@@ -7659,7 +7780,7 @@ function BoxingFightScreen({ identity, crossover, legendaryMomentum, onChoose }:
       <div className="mma-boxing-choices">
         {choices.map((choice) => {
           const copy = getBoxingChoiceCopy(choice, crossover.round)
-          return <button type="button" key={choice} onClick={() => { onChoose(choice, useMomentum); setUseMomentum(false) }}><span>CONSIGNE DU COIN</span><strong>{copy.title}</strong><p>{copy.detail}</p><small>Envoyer le fighter →</small></button>
+          return <button type="button" key={choice} onClick={() => { onChoose(choice, useMomentum); setUseMomentum(false) }}><span>CONSIGNE DU COIN</span><strong>{copy.title}</strong><p>{copy.detail}</p><small>Lancer le round →</small></button>
         })}
       </div>
     </section>
@@ -7688,11 +7809,11 @@ function BoxingCrossoverResult({ identity, crossover, finances, onRematch, onCon
         <span><small>ROUNDS GAGNÉS</small><strong>{roundsWon} / 12</strong></span>
       </div>
       {won ? <div className="mma-boxing-gala-jackpot">
-        <small>LE PLUS GROS CASH PRIZE DE FIGHTER CAREER</small>
+        <small>LE PLUS GRAND CASHPRIZE DE FIGHTER CAREER</small>
         <strong>{formatUsd(crossover.purseUsd)}</strong>
         <span>UN COMBAT · DOUZE ROUNDS · UNE FORTUNE QUI CHANGE UNE VIE</span>
-      </div> : <div className="mma-boxing-result-card mma-boxing-defeat-purse"><span><small>CASH PRIZE GARANTI</small><strong>{formatUsd(crossover.purseUsd)}</strong></span></div>}
-      <p>{won ? 'Le champion du MMA a résolu douze rounds de boxe pure et ajoute le badge le plus rare du jeu à son héritage.' : 'Le passage au noble art était immense. Le cash prize est versé, mais le titre honorifique de Légende vivante reste hors de portée.'}</p>
+      </div> : <div className="mma-boxing-result-card mma-boxing-defeat-purse"><span><small>CASHPRIZE GARANTI</small><strong>{formatUsd(crossover.purseUsd)}</strong></span></div>}
+      <p>{won ? 'Le champion de MMA a traversé douze rounds de boxe anglaise et ajoute le badge le plus rare du jeu à son héritage.' : 'Le défi face au champion de boxe était immense. Le cashprize est versé, mais le titre honorifique de « Légende vivante » reste hors de portée.'}</p>
       {!won && (crossover.rematchesUsed ?? 0) < 1 && onRematch ? <div className="mma-ultimate-rematch">
         <small>UNE SEULE REVANCHE · CHOISISSEZ LE PRIX À PAYER</small>
         {(['time', 'injury', 'fortune'] as UltimateRematchCost[]).map((cost) => <button type="button" key={cost} onClick={() => onRematch(cost)}>{getUltimateRematchCostLabel(cost, finances ?? { cash: 0, careerEarnings: 0, careerExpenses: 0, investments: 0 })}</button>)}
@@ -7828,7 +7949,7 @@ function DecisionRevealScreen({ reveal, progress, onContinue }: { reveal: Decisi
   for (const key of Object.keys(reveal.before.traits) as TraitKey[]) {
     addNumberDelta(traitLabelsForTradeoff[key], progress.traits[key], reveal.before.traits[key])
   }
-  const followersDelta = getFollowerCount(progress.traits.notoriety) - reveal.before.followers
+  const followersDelta = (progress.followers ?? getFollowerCount(progress.traits.notoriety)) - reveal.before.followers
   if (followersDelta) outcomes.push({
     label: 'Abonnés',
     value: `${followersDelta > 0 ? '+' : '−'}${formatFollowerCount(Math.abs(followersDelta))}`,
@@ -7840,12 +7961,12 @@ function DecisionRevealScreen({ reveal, progress, onContinue }: { reveal: Decisi
   addNumberDelta('Controverse', progress.controversy ?? 0, reveal.before.controversy, true)
 
   const cashDelta = Math.round(nextFinances.cash - reveal.before.cash)
-  if (cashDelta) outcomes.push({ label: 'TrÃ©sorerie', value: `${cashDelta > 0 ? '+' : '-'}${formatMoney(Math.abs(cashDelta))}`, direction: cashDelta > 0 ? 'positive' : 'negative' })
+  if (cashDelta) outcomes.push({ label: 'Trésorerie', value: `${cashDelta > 0 ? '+' : '-'}${formatMoney(Math.abs(cashDelta))}`, direction: cashDelta > 0 ? 'positive' : 'negative' })
   const investmentDelta = Math.round(nextFinances.investments - reveal.before.investments)
   if (reveal.questionCategory === 'Finance' && investmentDelta) outcomes.push({ label: 'Patrimoine investi', value: `${investmentDelta > 0 ? '+' : '-'}${formatMoney(Math.abs(investmentDelta))}`, direction: investmentDelta > 0 ? 'positive' : 'negative' })
 
   const nextBadges = [...(progress.badges ?? []), ...(progress.personalityBadges ?? [])]
-  nextBadges.filter((badge) => !reveal.before.badges.includes(badge)).forEach((badge) => outcomes.push({ label: 'Badge dÃ©bloquÃ©', value: badge, direction: 'positive' }))
+  nextBadges.filter((badge) => !reveal.before.badges.includes(badge)).forEach((badge) => outcomes.push({ label: 'Badge débloqué', value: badge, direction: 'positive' }))
   if (progress.activeInjury?.name && progress.activeInjury.name !== reveal.before.injuryName) outcomes.push({ label: 'Blessure', value: progress.activeInjury.name, direction: 'negative' })
 
   return (
@@ -7896,7 +8017,7 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
     bestVictory ? `Plus belle victoire : ${bestVictory.opponent}, le ${bestVictory.dateLabel}, par ${bestVictory.method}` : null,
     careerBiography.paragraphs.join(' '),
     `Fortune finale : ${formatMoney(finalWealth)}`,
-    `Abonnés : ${formatFollowerCount(getFollowerCount(progress.traits.notoriety))}`,
+    `Abonnés : ${formatFollowerCount(progress.followers ?? getFollowerCount(progress.traits.notoriety))}`,
     '#FighterCareer',
   ].filter(Boolean).join('\n')
 
@@ -7935,7 +8056,7 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
         {bestVictory ? (
           <>
             <div className="mma-best-matchup">
-              <div><small>THE LEGEND</small><strong>{fighterName}</strong></div>
+              <div><small>LA LÉGENDE</small><strong>{fighterName}</strong></div>
               <b>VS</b>
               <div><small>{bestVictory.opponentRecord ?? 'ADVERSAIRE D’ÉLITE'}</small><s>{bestVictory.opponent}</s></div>
             </div>
@@ -7948,10 +8069,10 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
         ) : <p>La victoire signature sera révélée dès qu’un résultat détaillé aura été enregistré.</p>}
       </section>
       <div className="mma-legacy-grid">
-        <div><small>PALMARÈS TOTAL</small><strong>{wins}-{losses}</strong><span>{finalWinRate} % au total · record pro {progress.record.proWins}-{progress.record.proLosses} ({proWinRate} %) · {progress.record.kos} KO · {progress.record.submissions} soumissions{(progress.streetRecord?.wins ?? 0) + (progress.streetRecord?.losses ?? 0) > 0 ? ` · hors palmarès : ${progress.streetRecord?.wins ?? 0}-${progress.streetRecord?.losses ?? 0} dans la rue` : ''}</span></div>
+        <div><small>PALMARÈS TOTAL</small><strong>{wins}-{losses}</strong><span>{finalWinRate} % de victoires au total · bilan professionnel {progress.record.proWins}-{progress.record.proLosses} ({proWinRate} %) · {progress.record.kos} KO · {progress.record.submissions} soumissions{(progress.streetRecord?.wins ?? 0) + (progress.streetRecord?.losses ?? 0) > 0 ? ` · hors palmarès officiel : ${progress.streetRecord?.wins ?? 0}-${progress.streetRecord?.losses ?? 0} dans la rue` : ''}</span></div>
         <div><small>PLUS HAUT NIVEAU</small><strong>{peakLeague}</strong><span>{stats.bestUtcRank ? `Meilleur classement UTC : #${stats.bestUtcRank}` : stats.bestPrivateRank ? `Meilleur classement privé : #${stats.bestPrivateRank}` : 'Jamais classé dans une ligue majeure'}</span></div>
         <div><small>FORTUNE FINALE</small><strong>{formatMoney(finalWealth)}</strong><span>{getWealthLabel(finalWealth)} · {formatMoney(stats.sponsorshipIncome)} issus de la publicité · {formatMoney(finances.investmentReturns ?? 0)} de résultat financier · profil {spendingProfile}, avec {formatMoney(finances.luxurySpending ?? 0)} consommés en lifestyle · Notoriété {Math.round(progress.traits.notoriety)}/100</span></div>
-        <div><small>ABONNÉS</small><strong>{formatFollowerCount(getFollowerCount(progress.traits.notoriety))}</strong><span>Audience finale directement liée à la notoriété acquise pendant la carrière.</span></div>
+        <div><small>ABONNÉS</small><strong>{formatFollowerCount(progress.followers ?? getFollowerCount(progress.traits.notoriety))}</strong><span>Audience construite par les combats, les titres et les grands moments médiatiques de la carrière.</span></div>
         <div><small>PLUS GROS {getFightPayTerm(stats.biggestPurse).toUpperCase()}</small><strong>{formatMoney(stats.biggestPurse)}</strong><span>{formatMoney(finances.careerEarnings)} de revenus cumulés</span></div>
       </div>
       <div className="mma-legacy-belts">
@@ -7963,7 +8084,7 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
       {progress.bmfArc ? <div className={`mma-legacy-assets mma-legacy-bmf bmf-${progress.bmfArc.status}`}>
         <span>CEINTURE SPÉCIALE UTC · BMF</span>
         <p>{progress.bmfArc.status === 'won'
-          ? `BADDEST MOTHERFUCKER · Victoire en cinq rounds contre ${progress.bmfArc.opponent.name} · cash prize maximal ${formatUsd(progress.bmfArc.cashPrizeUsd)} · immense gain de notoriété.`
+            ? `BADDEST MOTHERFUCKER · Victoire en cinq rounds contre ${progress.bmfArc.opponent.name} · cashprize maximal de ${formatUsd(progress.bmfArc.cashPrizeUsd)} · immense gain de notoriété.`
           : progress.bmfArc.status === 'lost'
             ? `Défi BMF disputé contre ${progress.bmfArc.opponent.name}. Le titre spécial n’a pas été remporté et le classement UTC est resté inchangé.`
             : progress.bmfArc.status === 'declined'
@@ -7972,7 +8093,7 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
       </div> : null}
       <section className="mma-career-fight-card">
         <header>
-          <div><span>FIGHTER RECORD</span><h2>La carte complète</h2></div>
+          <div><span>PALMARÈS DU COMBATTANT</span><h2>La carte complète</h2></div>
           <strong>{fightHistory.length} COMBAT{fightHistory.length > 1 ? 'S' : ''} DÉTAILLÉ{fightHistory.length > 1 ? 'S' : ''}</strong>
         </header>
         {archivedFightCount > 0 ? <p className="mma-fight-archive-note">ARCHIVES ANTÉRIEURES · {archivedFightCount} combat{archivedFightCount > 1 ? 's' : ''} disputé{archivedFightCount > 1 ? 's' : ''} avant la création de l’historique détaillé.</p> : null}
@@ -7999,7 +8120,7 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
         <p>{progress.boxingCrossover.status === 'won'
           ? `LÉGENDE VIVANTE · Victoire en douze rounds contre ${progress.boxingCrossover.opponent}, champion ${progress.boxingCrossover.division} · ${formatUsd(progress.boxingCrossover.purseUsd)}.`
           : progress.boxingCrossover.status === 'lost'
-            ? `Défi mondial disputé sur douze rounds contre ${progress.boxingCrossover.opponent} · cash prize garanti de ${formatUsd(progress.boxingCrossover.purseUsd)}.`
+            ? `Défi mondial disputé sur douze rounds contre ${progress.boxingCrossover.opponent} · cashprize garanti de ${formatUsd(progress.boxingCrossover.purseUsd)}.`
             : 'Offre de crossover WBC refusée pour terminer la carrière au sommet du MMA.'}</p>
       </div> : null}
       {progress.weightClassChallenge ? <div className={`mma-legacy-assets mma-legacy-weight weight-${progress.weightClassChallenge.status}`}>
@@ -8018,9 +8139,9 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
       {(progress.personalMilestones ?? []).length > 0 ? <div className="mma-legacy-assets"><span>PARCOURS PERSONNEL</span><p>{(progress.personalMilestones ?? []).join(' · ')}</p></div> : null}
       {legacy.legendPaths.length > 0 ? <div className="mma-legacy-assets"><span>VOIES DE LÉGENDE ACCOMPLIES</span><p>{legacy.legendPaths.join(' · ')}</p></div> : null}
       <div className="mma-legacy-scale">
-        <span className={legacy.score >= 70 && legacy.score < 80 ? 'active' : ''}>70+ · Fighter notable</span>
-        <span className={legacy.score >= 80 && legacy.score < 90 ? 'active' : ''}>80+ · Très bon fighter</span>
-        <span className={legacy.score >= 90 && legacy.score < 97 ? 'active' : ''}>90+ · Fighter légendaire</span>
+        <span className={legacy.score >= 70 && legacy.score < 80 ? 'active' : ''}>70+ · Combattant notable</span>
+        <span className={legacy.score >= 80 && legacy.score < 90 ? 'active' : ''}>80+ · Très bon combattant</span>
+        <span className={legacy.score >= 90 && legacy.score < 97 ? 'active' : ''}>90+ · Combattant légendaire</span>
         <span className={legacy.score >= 97 && legacy.score < 100 ? 'active' : ''}>97–99 · Ultime légende</span>
         <span className={legacy.score === 100 ? 'active' : ''}>100 · Dieu vivant</span>
       </div>
@@ -8060,10 +8181,10 @@ function FightScreen({ fight, identity, nickname, domains, styleId, badges, onPl
       <div className="mma-fight-title">
         <span>{fight.specialCareerFight === 'street-origin' || fight.specialCareerFight === 'street-return' ? 'COMBAT DE RUE · HORS PALMARÈS' : fight.specialCareerFight === 'street-audition' ? 'AUDITION DANS UNE VRAIE CAGE' : fight.specialChampionship === 'bmf' ? 'COMBAT POUR LA CEINTURE BMF' : format === 'title' ? 'COMBAT POUR LA CEINTURE' : format === 'major' ? 'COMBAT MAJEUR' : 'COMBAT CONDENSÉ'}</span>
         <h1>{condensed ? 'UNE DÉCISION POUR TOUT LE COMBAT' : `ROUND ${fight.round} / ${fight.totalRounds}`}</h1>
-        <p>{condensed ? fight.specialCareerFight ? 'Un seul choix décide de cet affrontement sans arbitre officiel' : 'Les trois rounds réglementaires seront résolus à partir de ce plan global' : 'Chaque round demande un nouveau choix tactique'} · {fight.specialCareerFight === 'street-origin' ? 'notoriété élevée · aucun résultat officiel' : fight.specialCareerFight === 'street-audition' ? 'un contrat professionnel peut suivre' : fight.specialCareerFight === 'street-return' ? `${formatMoney(fight.streetCashPrize ?? 0)} de cashprice · contrat en danger` : fight.specialChampionship === 'bmf' ? `${formatUsd((fight.specialCashPrizeUsd ?? bmfCashPrizeUsd) / 2)} garantis + prime identique en cas de victoire` : `${formatGuaranteedFightPay(fight.purse)} + prime équivalente en cas de victoire`}</p>
+        <p>{condensed ? fight.specialCareerFight ? 'Un seul choix décide de cet affrontement sans arbitre officiel' : 'Les trois rounds réglementaires seront résolus à partir de ce plan global' : 'Chaque round demande un nouveau choix tactique'} · {fight.specialCareerFight === 'street-origin' ? 'fort gain de notoriété · aucun résultat officiel' : fight.specialCareerFight === 'street-audition' ? 'un contrat professionnel peut suivre' : fight.specialCareerFight === 'street-return' ? `${formatMoney(fight.streetCashPrize ?? 0)} de cashprize · contrat en danger` : fight.specialChampionship === 'bmf' ? `${formatUsd((fight.specialCashPrizeUsd ?? bmfCashPrizeUsd) / 2)} garantis + prime identique en cas de victoire` : `${formatGuaranteedFightPay(fight.purse)} + prime équivalente en cas de victoire`}</p>
       </div>
       <div className="mma-matchup">
-        <div><small>VOTRE FIGHTER</small><strong>{formatFighterName(identity.firstName, identity.lastName, nickname)}</strong><span>Énergie {Math.round(fight.playerEnergy)}%</span></div>
+        <div><small>VOTRE COMBATTANT</small><strong>{formatFighterName(identity.firstName, identity.lastName, nickname)}</strong><span>Énergie {Math.round(fight.playerEnergy)}%</span></div>
         <b>VS</b>
         <div><small>{fight.archetype.toUpperCase()} · {fight.opponentRecord ?? 'Palmarès inconnu'}</small><strong>{fight.opponent}</strong><span>Énergie {Math.round(fight.opponentEnergy)}%</span></div>
       </div>
@@ -8142,7 +8263,7 @@ function ResultScreen({ identity, nickname, result, rounds, format, onContinue }
       <strong>{result.method}</strong>
       {result.won ? <div className="mma-victory-wordmark"><small>UNE NUIT DE PLUS GRAVÉE DANS LA CARRIÈRE</small><strong>LE TRAVAIL PAIE.</strong></div> : null}
       <div className="mma-purse-earned">
-        <small>{(result.guaranteedPurse ?? result.purseEarned) >= cashPrizeThreshold ? 'REVENUS DU COMBAT · NIVEAU CASH PRIZE' : 'REVENUS DU COMBAT · NIVEAU SALAIRE'}</small>
+        <small>{(result.guaranteedPurse ?? result.purseEarned) >= cashPrizeThreshold ? 'REVENUS DU COMBAT · CASHPRIZE' : 'REVENUS DU COMBAT · SALAIRE'}</small>
         <strong>{formatMoney(result.purseEarned)}</strong>
         {result.guaranteedPurse !== undefined ? (
           <div className="mma-payout-breakdown">
@@ -8155,6 +8276,7 @@ function ResultScreen({ identity, nickname, result, rounds, format, onContinue }
         ) : null}
       </div>
       {(result.followersGained ?? 0) > 0 ? <div className="mma-promotion"><small>AUDIENCE EN HAUSSE</small><strong>+{formatFollowerCount(result.followersGained ?? 0)} abonnés</strong></div> : null}
+      {(result.followersGained ?? 0) < 0 ? <div className="mma-promotion"><small>AUDIENCE EN BAISSE</small><strong>−{formatFollowerCount(Math.abs(result.followersGained ?? 0))} abonnés</strong></div> : null}
       {result.contractConsequence ? <div className="mma-promotion"><small>CONSÉQUENCE CONTRACTUELLE</small><strong>{result.contractConsequence}</strong></div> : null}
       <div className="mma-result-rounds">
         {rounds.map((round) => <div key={round.round}><span>{format === 'condensed' ? 'DÉCISION GLOBALE' : `ROUND ${round.round}`} · {round.won ? 'GAGNÉ' : 'PERDU'}</span><p>{round.text}</p>{round.event ? <strong>{round.event}</strong> : null}{round.badgeNote ? <small>{round.badgeNote}</small> : null}</div>)}
@@ -8180,7 +8302,7 @@ function ChampionshipVictoryScreen({ identity, nickname, result, rounds, onConti
       <div className="mma-champion-result">
         <span>VICTOIRE CONTRE {result.opponent.toUpperCase()}</span>
         <strong>{result.method}</strong>
-        <small>{isBmf ? `Cash prize maximal · ${formatUsd(result.specialCashPrizeUsd ?? bmfCashPrizeUsd)} · revenu total avec sponsors ` : 'Revenu total · '}{formatMoney(result.purseEarned)}</small>
+        <small>{isBmf ? `Cashprize maximal · ${formatUsd(result.specialCashPrizeUsd ?? bmfCashPrizeUsd)} · revenu total avec sponsors : ` : 'Revenu total · '}{formatMoney(result.purseEarned)}</small>
         {result.guaranteedPurse !== undefined ? <small>Organisation {formatMoney((result.guaranteedPurse ?? 0) + (result.winBonus ?? 0) + (result.performanceBonus ?? 0) + (result.titleBonus ?? 0))} · sponsors {formatMoney(result.sponsorEarned ?? 0)}</small> : null}
       </div>
       {(result.followersGained ?? 0) > 0 ? <div className="mma-champion-era"><small>AUDIENCE EN HAUSSE</small><strong>+{formatFollowerCount(result.followersGained ?? 0)} abonnés</strong></div> : null}

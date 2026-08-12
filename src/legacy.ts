@@ -55,7 +55,7 @@ export function calculateLegacyScore(input: LegacyEvaluationInput): number {
 export function getLegacyTier(score: number, styleName: string): LegacyTier {
   if (score >= 97) return { id: 'legend', title: 'Légende du sport', text: `Ton nom restera à tout jamais comme une référence du ${styleName}. Ton époque porte ton empreinte.` }
   if (score >= 93) return { id: 'icon', title: 'Icône mondiale', text: `Tu as dépassé les titres : toute une génération associera le ${styleName} à ton nom.` }
-  if (score >= 90) return { id: 'super', title: 'Super fighter', text: 'Tu as marqué ton passage. Tes grands combats resteront dans la mémoire du public.' }
+  if (score >= 90) return { id: 'super', title: 'Combattant légendaire', text: 'Tu as marqué ton époque. Tes plus grands combats resteront dans la mémoire du public.' }
   if (score >= 85) return { id: 'elite', title: 'Figure du circuit', text: `Tu quittes le ${styleName} comme une figure de premier plan, reconnue bien au-delà de ton pays.` }
   if (score >= 80) return { id: 'international', title: 'Combattant international', text: 'Tu as atteint le niveau que peu de combattants connaissent et gagné le respect des grandes scènes.' }
   if (score >= 72) return { id: 'notable', title: 'Combattant notable', text: 'Ta carrière compte de vrais moments forts et ton nom reste connu des passionnés.' }

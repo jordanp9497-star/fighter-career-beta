@@ -10,6 +10,7 @@
     "test:mma-balance": "esbuild ./work/mma-balance-regression.ts --bundle --platform=node --format=esm --outfile=./work/mma-balance-regression.mjs && node ./work/mma-balance-regression.mjs",
     "test:creation-paths": "esbuild ./work/creation-path-panel.ts --bundle --platform=node --format=esm --outfile=./work/creation-path-panel.mjs && node ./work/creation-path-panel.mjs",
     "test:street-fights": "esbuild ./work/street-fight-regression.ts --bundle --platform=node --format=esm --loader:.webp=file --loader:.png=file --outfile=./work/street-fight-regression.mjs && node ./work/street-fight-regression.mjs",
+    "test:followers": "esbuild ./work/follower-regression.ts --bundle --platform=node --format=esm --outfile=./work/follower-regression.mjs && node ./work/follower-regression.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

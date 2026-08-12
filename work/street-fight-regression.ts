@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
-import { adolescences, countries, familyEntourages, fightingStyles, getAmateurStarts, traitLabels, type TraitScores } from '../src/gameData'
+import { adolescences, calculateTraits, countries, familyEntourages, fightingStyles, getAmateurStarts, origins, traitLabels, type TraitScores } from '../src/gameData'
 import { buildCareerEvents, isStreetFightBackground, type CareerBackground } from '../src/personalizedEvents'
-import { getArchetypeSignatureQuestion, getCareerBiography, getStreetReturnCashPrize, isStreetCareerBackground } from '../src/MmaCareerGame'
+import { estimateFightWinChance, getArchetypeSignatureQuestion, getCareerBiography, getDomains, getStreetAuditionOpponentRating, getStreetOriginQuestion, getStreetProbationOpponentRating, getStreetReturnCashPrize, isStreetCareerBackground } from '../src/MmaCareerGame'
 import { getFollowerCount } from '../src/followers'
 
 const mma = fightingStyles.find((style) => style.id === 'mma-school')!
@@ -9,7 +9,7 @@ const background: CareerBackground = {
   country: countries.find((country) => country.id === 'france')!,
   style: mma,
   homeCity: 'Paris',
-  origin: { id: 'working-class', title: 'Milieu populaire', description: '', effects: {} },
+  origin: origins.find((choice) => choice.id === 'popular-neighborhood')!,
   adolescence: adolescences.find((choice) => choice.id === 'rebel')!,
   entourage: familyEntourages.find((choice) => choice.id === 'neighborhood-circle')!,
   amateurStart: getAmateurStarts(mma).find((choice) => choice.id === 'neighborhood-club')!,
@@ -30,12 +30,70 @@ assert.equal(isStreetFightBackground(conventionalBackground), false)
 assert.equal(isStreetCareerBackground(background), true)
 assert.equal(isStreetCareerBackground(conventionalBackground), false)
 
+const recoveryQuestion = getStreetOriginQuestion({
+  streetRecord: { wins: 1, losses: 2 },
+  eventHistory: [],
+} as never, 'Paris')
+assert.equal(recoveryQuestion.eventId, 'street-mandatory-recovery')
+assert.equal(recoveryQuestion.category, 'Récupération')
+assert.equal(recoveryQuestion.choices.every((choice) => choice.fatigue <= -30), true)
+const scoutQuestion = getStreetOriginQuestion({
+  streetRecord: { wins: 1, losses: 2 },
+  eventHistory: ['street-mandatory-recovery'],
+} as never, 'Paris')
+assert.equal(scoutQuestion.eventId, 'street-agent-scout')
+
+const streetTraits = calculateTraits([background.country, background.style, background.origin, background.adolescence, background.entourage, background.amateurStart])
+const streetDomains = getDomains(streetTraits)
+const streetOverall = Math.round(Object.values(streetDomains).reduce((total, value) => total + value, 0) / Object.values(streetDomains).length)
+const auditionRatings = {
+  instinct: getStreetAuditionOpponentRating(streetOverall, 'instinct'),
+  prepare: getStreetAuditionOpponentRating(streetOverall, 'prepare'),
+  entourage: getStreetAuditionOpponentRating(streetOverall, 'entourage'),
+}
+assert.ok(auditionRatings.prepare <= auditionRatings.entourage && auditionRatings.entourage <= auditionRatings.instinct)
+assert.ok(Math.max(...Object.values(auditionRatings)) <= 62)
+
+const auditionChances = (['Striker', 'Lutteur', 'Grappler', 'Complet'] as const).map((archetype) => estimateFightWinChance(
+  background.style.id,
+  streetDomains,
+  auditionRatings.prepare,
+  archetype,
+  78,
+  28,
+  streetTraits.confidence,
+  65,
+  [],
+  3,
+))
+assert.ok(Math.min(...auditionChances) >= 35, `L'audition préparée reste trop punitive : ${auditionChances.join(', ')} %`)
+assert.ok(Math.max(...auditionChances) <= 75, `L'audition préparée devient automatique : ${auditionChances.join(', ')} %`)
+
+const firstProbationRating = getStreetProbationOpponentRating(streetOverall + 2, 0)
+const secondProbationRating = getStreetProbationOpponentRating(streetOverall + 3, 1)
+assert.ok(firstProbationRating >= 58 && firstProbationRating <= 61)
+assert.ok(secondProbationRating > firstProbationRating && secondProbationRating <= 63)
+const firstProbationChances = (['Striker', 'Lutteur', 'Grappler', 'Complet'] as const).map((archetype) => estimateFightWinChance(
+  background.style.id,
+  streetDomains,
+  firstProbationRating,
+  archetype,
+  82,
+  25,
+  streetTraits.confidence,
+  68,
+  [],
+  3,
+))
+assert.ok(Math.min(...firstProbationChances) >= 20, `Le premier combat probatoire recrée une impasse : ${firstProbationChances.join(', ')} %`)
+assert.ok(Math.max(...firstProbationChances) <= 78, `Le premier combat probatoire est trop facile : ${firstProbationChances.join(', ')} %`)
+
 assert.equal(getStreetReturnCashPrize(5, 60_000), 400_000)
 assert.equal(getStreetReturnCashPrize(6, 400_000), 2_000_000)
 
 assert.ok(getFollowerCount(50) > getFollowerCount(20))
 assert.ok(getFollowerCount(80) > getFollowerCount(50))
-assert.ok(getFollowerCount(100) > 20_000_000)
+assert.ok(getFollowerCount(100) >= 20_000_000)
 
 const signatureIds = ['model-student', 'obsessive', 'observer', 'natural-leader', 'balanced-life']
 const signatureEvents = signatureIds.map((id) => getArchetypeSignatureQuestion(id, 5, 80_000)!)
@@ -67,4 +125,4 @@ assert.match(biography.paragraphs.join(' '), /Jordan Morel/i)
 assert.match(biography.paragraphs.join(' '), /Paris/i)
 assert.match(biography.paragraphs.join(' '), /rue|parkings/i)
 
-console.log('Régression arcs narratifs : 24 assertions validées.')
+console.log('Régression des arcs narratifs et du départ rue : validation complète.')

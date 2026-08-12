@@ -38,7 +38,7 @@ export const investmentVentureTemplates: InvestmentVentureTemplate[] = [
   { key: 'stock-market', title: 'Portefeuille diversifié en bourse', risk: 'prudent', durationMonths: 36, successChance: .8, successMultiplier: 3.2, failureMultiplier: .68 },
   { key: 'crypto', title: 'Position spéculative en crypto', risk: 'spéculatif', durationMonths: 18, successChance: .25, successMultiplier: 18, failureMultiplier: .05 },
   { key: 'personal-brand', title: 'Création d’une marque personnelle', risk: 'élevé', durationMonths: 30, successChance: .56, successMultiplier: 8, failureMultiplier: .3, minimumStage: 5, minimumNotoriety: 60 },
-  { key: 'management-company', title: 'Société de management de fighters', risk: 'modéré', durationMonths: 36, successChance: .68, successMultiplier: 6.5, failureMultiplier: .45, minimumStage: 6, minimumNotoriety: 72 },
+  { key: 'management-company', title: 'Agence de management de combattants', risk: 'modéré', durationMonths: 36, successChance: .68, successMultiplier: 6.5, failureMultiplier: .45, minimumStage: 6, minimumNotoriety: 72 },
 ]
 
 export function getInvestmentVentureTemplate(index: number, stageIndex = 8, notoriety = 100) {
