@@ -1,0 +1,15 @@
+node_modules/
+dist/
+outputs/
+*.local
+.DS_Store
+
+# Generated audit and simulation artifacts (keep the TypeScript test sources)
+work/*.mjs
+work/*.json
+work/*.csv
+work/*.log
+work/*.html
+work/*.backup.*
+work/npm-cache/
+work/sheet-build/
