@@ -331,6 +331,14 @@
 .mma-side-drawer summary span { color: #d6d8dc; font-size: .68rem; font-weight: 850; }
 .mma-side-drawer summary small { color: #737780; font-size: .54rem; }
 .mma-side-drawer-content, .mma-journal-entries { display: grid; gap: .6rem; padding: 0 .65rem .65rem; border-top: 1px solid var(--line); }
+.mma-side-drawer[open] > .mma-side-drawer-content,
+.mma-side-drawer[open] > .mma-journal-entries,
+.mma-side-drawer[open] > .mma-ranking-card { opacity: 1; transform: translateY(0); transition: opacity 180ms cubic-bezier(.23, 1, .32, 1), transform 180ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style {
+  .mma-side-drawer[open] > .mma-side-drawer-content,
+  .mma-side-drawer[open] > .mma-journal-entries,
+  .mma-side-drawer[open] > .mma-ranking-card { opacity: 0; transform: translateY(-4px); }
+}
 .mma-side-drawer-content > div { margin: .65rem 0 0; }
 .mma-ranking-drawer .mma-ranking-card { margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0 0 9px 9px; }
 .mma-journal-entries p { position: relative; margin: 0; padding: .62rem 0 .1rem .75rem; color: #92969e; font-size: .6rem; line-height: 1.45; }
@@ -786,6 +794,8 @@ article.loss .mma-fight-result-mark { background: #922d35; }
 .mma-decision-reveal.choice-tone-hard { --choice-tone: #d96666; }
 .mma-decision-reveal.choice-tone-expressive { --choice-tone: #b98be0; }
 .mma-decision-reveal-card { width: min(720px, 100%); display: grid; justify-items: center; padding: clamp(1.4rem, 4vw, 2.8rem); border-top: 2px solid var(--choice-tone); background: radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--choice-tone) 13%, transparent), transparent 45%), rgba(14, 16, 20, .92); box-shadow: 0 28px 80px rgba(0, 0, 0, .45); text-align: center; }
+.mma-decision-reveal-card { opacity: 1; transform: translateY(0); transition: opacity 180ms cubic-bezier(.23, 1, .32, 1), transform 180ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .mma-decision-reveal-card { opacity: 0; transform: translateY(6px); } }
 .mma-decision-reveal-card > i { margin: .75rem 0 .9rem; padding: .3rem .65rem; border: 1px solid color-mix(in srgb, var(--choice-tone) 48%, transparent); border-radius: 999px; color: var(--choice-tone); font-size: .55rem; font-style: normal; font-weight: 900; letter-spacing: .13em; }
 .mma-decision-reveal-card > small { color: #9297a0; font-size: .65rem; }
 .mma-decision-reveal-card h2 { max-width: 620px; margin: .45rem 0 .6rem; color: #f7f7f8; font-size: clamp(1.6rem, 4vw, 2.7rem); line-height: 1.08; }
@@ -801,7 +811,8 @@ article.loss .mma-fight-result-mark { background: #922d35; }
 .mma-decision-reveal-card > button { min-width: 180px; margin-top: 1.45rem; padding: .85rem 1.4rem; border: 1px solid var(--choice-tone); border-radius: 4px; color: #101216; background: var(--choice-tone); font-weight: 900; cursor: pointer; }
 .mma-decision-reveal-card > button:hover { filter: brightness(1.12); transform: translateY(-1px); }
 
-.mma-fight-callout { position: fixed; z-index: 8; right: 1rem; bottom: 1rem; left: 1rem; width: min(760px, calc(100% - 2rem)); min-height: 70px; margin: 0 auto; padding: .65rem .8rem; border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; background: rgba(12, 14, 17, .92); box-shadow: 0 15px 45px rgba(0, 0, 0, .38); backdrop-filter: blur(16px); }
+.mma-fight-callout { position: fixed; z-index: 8; right: 1rem; bottom: 1rem; left: 1rem; width: min(760px, calc(100% - 2rem)); min-height: 70px; margin: 0 auto; padding: .65rem .8rem; border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; background: rgba(12, 14, 17, .92); box-shadow: 0 15px 45px rgba(0, 0, 0, .38); backdrop-filter: blur(16px); opacity: 1; transform: translateY(0); transition: opacity 220ms cubic-bezier(.23, 1, .32, 1), transform 220ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .mma-fight-callout { opacity: 0; transform: translateY(8px); } }
 .mma-fight-callout .mma-kicker { display: none; }
 .mma-fight-callout .mma-opponent-preview { width: 100%; grid-template-columns: 48px minmax(180px, 1fr) auto; margin: 0; padding: .25rem; border: 0; background: transparent; }
 .mma-fight-callout .mma-opposition-copy > p { display: none; }
@@ -812,7 +823,8 @@ article.loss .mma-fight-result-mark { background: #922d35; }
 .mma-travel-offer { width: min(780px, 100%); margin: 1.2rem auto 0; border-radius: 0; border-inline: 0; background: transparent; }
 .mma-travel-offer:not(.available) { display: none; }
 
-.mma-contract-offer { width: min(760px, 100%); margin: auto; padding: 0; border: 0; background: transparent; box-shadow: none; text-align: center; }
+.mma-contract-offer { width: min(760px, 100%); margin: auto; padding: 0; border: 0; background: transparent; box-shadow: none; text-align: center; opacity: 1; transform: scale(1); transition: opacity 240ms cubic-bezier(.23, 1, .32, 1), transform 240ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .mma-contract-offer { opacity: 0; transform: scale(.98); } }
 .mma-contract-offer h2 { margin: .4rem 0; font-size: clamp(1.8rem, 4vw, 3rem); }
 .mma-contract-offer p { margin: 0 auto 1.4rem; font-size: .82rem; }
 .mma-contract-offer > div { display: grid; gap: 0; border-top: 1px solid rgba(255, 255, 255, .1); }
@@ -848,8 +860,30 @@ article.loss .mma-fight-result-mark { background: #922d35; }
 .mma-matchmaking-choices button span { color: #b3b7bf; font-size: .69rem; line-height: 1.45; }
 .mma-matchmaking-choices button small { color: #d1b66e; font-size: .58rem; text-align: right; }
 .mma-matchmaking-offer > em { color: #858a94; font-size: .59rem; font-style: normal; line-height: 1.45; }
+.mma-title-fight-alert { width: min(580px, 100%); display: grid; gap: .3rem; justify-self: center; padding: 1rem 1.2rem; border: 1px solid rgba(230, 190, 87, .45); border-inline-width: 0; background: linear-gradient(90deg, transparent, rgba(230, 190, 87, .1), transparent); }
+.mma-title-fight-alert small { color: #d8b85f; font-size: .53rem; font-weight: 950; letter-spacing: .16em; }
+.mma-title-fight-alert strong { color: #f4dc99; font-size: clamp(1.05rem, 2.4vw, 1.5rem); }
+.mma-title-fight-alert span { color: #aaaeb6; font-size: .68rem; line-height: 1.5; }
+.mma-matchmaking-offer.is-title-fight .mma-win-estimate { border-color: rgba(230, 190, 87, .4); }
 .mma-main-panel:has(.mma-matchmaking-offer) > :not(.mma-matchmaking-offer) { display: none; }
 @media (max-width: 700px) { .mma-matchmaking-choices button { grid-template-columns: 1fr; gap: .35rem; } .mma-matchmaking-choices button small { text-align: left; } }
+
+.mma-contract-exit { min-height: calc(100vh - 86px); display: grid; place-items: center; padding: 2rem 1rem 5rem; background: radial-gradient(circle at 50% 38%, rgba(145, 22, 26, .13), transparent 42%); }
+.mma-contract-exit-card { width: min(760px, 100%); display: grid; justify-items: center; gap: .75rem; padding: clamp(1.5rem, 5vw, 3.25rem); border: 1px solid rgba(202, 60, 62, .25); border-top: 2px solid #cf3f43; background: linear-gradient(155deg, rgba(31, 12, 14, .96), rgba(11, 13, 17, .97) 58%); box-shadow: 0 32px 90px rgba(0, 0, 0, .55); text-align: center; opacity: 1; transform: translateY(0) scale(1); transition: opacity 260ms cubic-bezier(.23, 1, .32, 1), transform 260ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .mma-contract-exit-card { opacity: 0; transform: translateY(8px) scale(.985); } }
+.mma-fired-stamp { margin: .4rem 0; padding: .18em .35em .12em; border: .12em solid #e04448; color: #ed5256; font-size: clamp(3.2rem, 11vw, 7.2rem); font-weight: 1000; line-height: .9; letter-spacing: -.055em; text-shadow: 0 0 24px rgba(224, 68, 72, .24); transform: rotate(-3deg); }
+.mma-contract-exit-card > small { color: #c27577; font-size: .57rem; font-weight: 950; letter-spacing: .16em; }
+.mma-contract-exit-card h1 { margin: 0; color: #f4f4f5; font-size: clamp(1.75rem, 4vw, 3rem); }
+.mma-contract-exit-card > p { max-width: 590px; margin: 0; color: #b7bac1; font-size: .78rem; line-height: 1.65; }
+.mma-contract-exit-record { width: min(620px, 100%); display: grid; grid-template-columns: .7fr 1.3fr; margin-top: .4rem; border-block: 1px solid rgba(255, 255, 255, .09); }
+.mma-contract-exit-record > span { display: grid; gap: .24rem; padding: .85rem 1rem; }
+.mma-contract-exit-record > span + span { border-left: 1px solid rgba(255, 255, 255, .09); }
+.mma-contract-exit-record small { color: #70747c; font-size: .49rem; font-weight: 900; letter-spacing: .12em; }
+.mma-contract-exit-record strong { color: #dadce0; font-size: .76rem; line-height: 1.4; }
+.mma-contract-exit-card > button { min-width: min(360px, 100%); margin-top: .65rem; padding: .9rem 1.15rem; border: 1px solid #b63539; border-radius: 4px; color: #fff; background: #9f292d; font-size: .66rem; font-weight: 950; text-transform: uppercase; cursor: pointer; transition: transform 120ms cubic-bezier(.23, 1, .32, 1), filter 120ms ease; }
+.mma-contract-exit-card > button:hover { filter: brightness(1.12); }
+.mma-contract-exit-card > button:active { transform: scale(.98); }
+@media (max-width: 620px) { .mma-contract-exit-record { grid-template-columns: 1fr; } .mma-contract-exit-record > span + span { border-top: 1px solid rgba(255, 255, 255, .09); border-left: 0; } }
 
 .mma-round-choices { width: min(780px, 100%); display: grid; grid-template-columns: 1fr; gap: 0; margin: 0 auto; border-top: 1px solid rgba(255, 255, 255, .1); }
 .mma-round-choices button { min-height: 0; display: grid; grid-template-columns: 100px minmax(170px, .7fr) 1.3fr auto; align-items: center; gap: 1rem; padding: 1rem .5rem; border: 0; border-bottom: 1px solid rgba(255, 255, 255, .1); border-radius: 0; background: transparent; }
@@ -858,6 +892,8 @@ article.loss .mma-fight-result-mark { background: #922d35; }
 .mma-round-choices button strong { color: #f2f3f5; font-size: .96rem; }
 .mma-round-choices button p { color: #b7bac1; font-size: .74rem; line-height: 1.5; }
 .mma-round-choices button small { color: #9da1aa; font-size: .64rem; white-space: nowrap; }
+.mma-last-round { opacity: 1; transform: translateY(0); transition: opacity 160ms cubic-bezier(.23, 1, .32, 1), transform 160ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style { .mma-last-round { opacity: 0; transform: translateY(4px); } }
 .mma-matchup { padding: .75rem 0; border: 0; border-block: 1px solid rgba(255, 255, 255, .1); border-radius: 0; background: transparent; }
 .mma-corner-read { width: min(780px, 100%); display: flex; flex-wrap: wrap; align-items: baseline; gap: .45rem .8rem; margin: .65rem auto 0; padding: .65rem .8rem; border-left: 2px solid #777d86; background: rgba(255, 255, 255, .025); }
 .mma-corner-read small { color: #9297a1; font-size: .52rem; font-weight: 900; letter-spacing: .12em; white-space: nowrap; }
@@ -993,8 +1029,12 @@ button {
 }
 .language-switcher-career:hover,
 .language-switcher-career:focus-within { opacity: 1; transform: scale(.94); }
-.language-confirmation-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 1rem; background: rgba(4, 5, 7, .84); backdrop-filter: blur(12px); }
-.language-confirmation { width: min(520px, 100%); display: grid; justify-items: center; padding: clamp(1.5rem, 5vw, 2.6rem); border: 1px solid rgba(239, 198, 104, .36); border-top: 3px solid #efc668; border-radius: 14px; color: #f2f3f5; background: radial-gradient(circle at 50% 0%, rgba(239, 198, 104, .12), transparent 48%), #111318; box-shadow: 0 32px 100px rgba(0, 0, 0, .66); text-align: center; }
+.language-confirmation-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 1rem; background: rgba(4, 5, 7, .84); backdrop-filter: blur(12px); opacity: 1; transition: opacity 160ms cubic-bezier(.23, 1, .32, 1); }
+.language-confirmation { width: min(520px, 100%); display: grid; justify-items: center; padding: clamp(1.5rem, 5vw, 2.6rem); border: 1px solid rgba(239, 198, 104, .36); border-top: 3px solid #efc668; border-radius: 14px; color: #f2f3f5; background: radial-gradient(circle at 50% 0%, rgba(239, 198, 104, .12), transparent 48%), #111318; box-shadow: 0 32px 100px rgba(0, 0, 0, .66); text-align: center; opacity: 1; transform: scale(1); transition: opacity 220ms cubic-bezier(.23, 1, .32, 1), transform 220ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style {
+  .language-confirmation-backdrop { opacity: 0; }
+  .language-confirmation { opacity: 0; transform: scale(.97); }
+}
 .language-confirmation > span { color: #d7b760; font-size: .57rem; font-weight: 900; letter-spacing: .18em; }
 .language-confirmation h2 { margin: .7rem 0 .55rem; font-size: clamp(1.7rem, 5vw, 2.4rem); line-height: 1.05; letter-spacing: -.035em; }
 .language-confirmation p { max-width: 420px; margin: 0; color: #c2c5cb; font-size: .82rem; line-height: 1.6; }
@@ -5226,7 +5266,47 @@ button:focus-visible {
   .mma-bmf-champion .mma-belt-visual { width: min(440px, 92vw); }
 }
 
+.mma-motion-preview { min-height: 100vh; background: radial-gradient(circle at 50% 12%, rgba(63, 74, 94, .18), transparent 35%), #090b0f; }
+.mma-motion-preview > header { position: fixed; z-index: 1100; top: 1rem; left: 50%; width: min(680px, calc(100% - 2rem)); display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .8rem; padding: .65rem .75rem; border: 1px solid rgba(255, 255, 255, .11); border-radius: 10px; background: rgba(12, 14, 18, .88); box-shadow: 0 18px 50px rgba(0, 0, 0, .35); backdrop-filter: blur(14px); transform: translateX(-50%); }
+.mma-motion-preview > header span { color: #8f949d; font-size: .5rem; font-weight: 900; letter-spacing: .14em; }
+.mma-motion-preview > header strong { overflow: hidden; color: #eceef1; font-size: .72rem; text-overflow: ellipsis; white-space: nowrap; }
+.mma-motion-preview > header button { min-height: 34px; padding: .45rem .7rem; border: 1px solid rgba(232, 196, 106, .38); border-radius: 5px; color: #eac96f; background: rgba(232, 196, 106, .07); font-size: .58rem; font-weight: 900; cursor: pointer; transition: transform 120ms cubic-bezier(.23, 1, .32, 1), background-color 120ms ease; }
+.mma-motion-preview > header button:active { transform: scale(.97); }
+.mma-motion-preview-content { min-height: 100vh; display: grid; place-items: center; padding-top: 74px; }
+.mma-motion-stage { width: 100%; min-height: calc(100vh - 74px); display: grid; place-items: center; padding: 2rem 1rem; }
+.mma-motion-stage .mma-fight-callout { position: relative; inset: auto; }
+.mma-motion-drawers { width: min(520px, 100%); display: grid; gap: .7rem; }
+.mma-motion-drawers .mma-lifestyle-card { display: grid; gap: .35rem; padding: .75rem; }
+.mma-motion-drawers p { margin: 0; color: #aeb2ba; font-size: .67rem; line-height: 1.5; }
+.mma-motion-preview .mma-fight-screen { padding-top: 2rem; }
+.mma-motion-preview .language-confirmation-backdrop { position: absolute; top: 74px; }
+.mma-decision-reveal-card > button,
+.mma-contract-offer button,
+.language-confirmation button { transition: transform 120ms cubic-bezier(.23, 1, .32, 1), filter 120ms ease, color 120ms ease, background-color 120ms ease; }
+.mma-decision-reveal-card > button:active,
+.mma-contract-offer button:active,
+.language-confirmation button:active { transform: scale(.98); }
+
+@media (max-width: 620px) {
+  .mma-motion-preview > header { grid-template-columns: 1fr auto; }
+  .mma-motion-preview > header span { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .mma-decision-reveal-card,
+  .mma-fight-callout,
+  .mma-contract-offer,
+  .mma-contract-exit-card,
+  .mma-last-round,
+  .language-confirmation-backdrop,
+  .language-confirmation,
+  .mma-side-drawer[open] > .mma-side-drawer-content,
+  .mma-side-drawer[open] > .mma-journal-entries,
+  .mma-side-drawer[open] > .mma-ranking-card {
+    transform: none;
+    transition-duration: 120ms;
+  }
+
   .mma-champion-rays {
     animation: none;
   }

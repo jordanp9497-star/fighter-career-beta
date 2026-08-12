@@ -314,6 +314,14 @@ interface ContractOffer {
   entryPath?: 'street-probation'
 }
 
+interface ContractExitNotice {
+  league: 'gfl' | 'utc'
+  organization: string
+  contractRecord: string
+  message: string
+  nextStep: string
+}
+
 type NightclubChoice = 'control' | 'pressure' | 'finish'
 
 interface NightclubRoundResult {
@@ -394,6 +402,7 @@ interface CareerProgress {
   recentResults?: Array<'W' | 'L'>
   activeContract?: LeagueContract | null
   pendingContractOffer?: ContractOffer | null
+  pendingContractExit?: ContractExitNotice | null
   contractMarket?: ContractMarket | null
   utcApproachDeclinedCycle?: number | null
   utcApproachCooldownUntil?: number
@@ -625,6 +634,16 @@ const gflRankingNames = [
 
 function clamp(value: number, minimum = 0, maximum = 100) {
   return Math.max(minimum, Math.min(maximum, value))
+}
+
+const notorietySoftCeilings = [18, 24, 32, 42, 54, 68, 84, 92, 100]
+
+function scaleNotorietyProgress(previous: number, proposed: number, stageIndex: number) {
+  if (proposed <= previous) return clamp(proposed, 0, 100)
+  const ceiling = notorietySoftCeilings[clamp(Math.round(stageIndex), 0, 8)] ?? 100
+  const rawGain = proposed - previous
+  const multiplier = previous >= ceiling + 8 ? .2 : previous >= ceiling ? .4 : previous >= ceiling - 6 ? .7 : 1
+  return clamp(previous + rawGain * multiplier, 0, 100)
 }
 
 function getFightCadence(stageIndex: number, privateRank: number | null, utcRank: number | null = null, gflRank: number | null = null, age = 30): FightCadence {
@@ -988,6 +1007,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
               ? { league: 'utc', cycle: 1, totalFights: 5, completed: 0, wins: 0, losses: 0, purseMultiplier: 1 }
               : null,
         pendingContractOffer: parsed.pendingContractOffer ?? null,
+        pendingContractExit: parsed.pendingContractExit ?? null,
         contractMarket: parsed.contractMarket
           ? {
               ...parsed.contractMarket,
@@ -1084,6 +1104,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     recentResults: [],
     activeContract: null,
     pendingContractOffer: null,
+    pendingContractExit: null,
     contractMarket: null,
     utcApproachDeclinedCycle: null,
     utcApproachCooldownUntil: 0,
@@ -1624,24 +1645,24 @@ function getFightPurse(stageIndex: number, notoriety: number, _record?: RecordBo
 }
 
 function getFightSponsorIncome(stageIndex: number, notoriety: number, rank: number | null, isChampion: boolean, stats: CareerStats, controversy: number, mediaBuzz = 0, commercialMultiplier = 1) {
-  if (stageIndex < 3 || notoriety < 15) return 0
-  const base = [0, 0, 0, 250, 800, 3_000, 5_000, 12_000, 20_000][stageIndex] ?? 0
-  const fameFactor = notoriety >= 95 ? 50 : notoriety >= 90 ? 28 : notoriety >= 80 ? 15 : notoriety >= 65 ? 7 : notoriety >= 45 ? 3 : 1
+  if (stageIndex < 3 || notoriety < 22) return 0
+  const base = [0, 0, 0, 200, 600, 1_600, 3_500, 10_000, 18_000][stageIndex] ?? 0
+  const fameFactor = notoriety >= 95 ? 34 : notoriety >= 90 ? 20 : notoriety >= 80 ? 10 : notoriety >= 65 ? 5 : notoriety >= 45 ? 2.2 : 1
   const sportingFactor = isChampion ? 4 : rank && rank <= 5 ? 2.2 : rank && rank <= 10 ? 1.5 : 1
   const defenseFactor = isChampion ? Math.min(1.6, 1 + (stats.titleDefenses ?? 0) * .08) : 1
   const controversyFactor = Math.max(.45, 1 - controversy * .006)
   const buzzFactor = mediaBuzz >= 0 ? 1 + Math.min(25, mediaBuzz) * .012 : Math.max(.62, 1 + mediaBuzz * .018)
   const raw = base * fameFactor * sportingFactor * defenseFactor * controversyFactor * buzzFactor
   const cap = stageIndex <= 3
-    ? 12_000
+    ? 5_000
     : stageIndex === 4
-      ? 50_000
+      ? rank && rank <= 5 ? 40_000 : 18_000
       : stageIndex === 5
-        ? isChampion ? 250_000 : 100_000
+        ? isChampion ? 300_000 : rank && rank <= 5 ? 140_000 : rank ? 70_000 : 35_000
         : isChampion || stageIndex >= 8
           ? 15_000_000
-          : rank && rank <= 5 ? 1_500_000 : 300_000
-  return roundFinancialAmount(Math.min(cap, raw) * commercialMultiplier)
+          : rank && rank <= 5 ? 1_250_000 : rank ? 350_000 : 100_000
+  return roundFinancialAmount(Math.min(cap, raw * commercialMultiplier))
 }
 
 function getFightPayBreakdown(
@@ -1933,6 +1954,8 @@ interface FinancialContext {
   notoriety: number
   currentPurse: number
   careerEarnings: number
+  currentRank?: number | null
+  isChampion?: boolean
 }
 
 interface FinancialBenchmarks {
@@ -1966,7 +1989,17 @@ function getFinancialBenchmarks(stageIndex: number, context: FinancialContext): 
   const supplementalRate = stageIndex <= 2 ? .5 : stageIndex <= 4 ? .24 : .14
   const supplementalIncome = roundFinancialAmount(Math.max(180, purse * supplementalRate * fameFactor))
   const earningsTrackRecord = 1 + Math.min(.15, context.careerEarnings / Math.max(purse * 150, 1))
-  const commercialIncome = roundFinancialAmount(Math.max(200, purse * (.2 + context.notoriety / 90) * (1 + stageIndex * .04) * earningsTrackRecord))
+  const rawCommercialIncome = purse * (.14 + context.notoriety / 125) * (1 + stageIndex * .03) * earningsTrackRecord
+  const commercialCap = stageIndex <= 3
+    ? 5_000
+    : stageIndex === 4
+      ? context.currentRank && context.currentRank <= 5 ? 30_000 : 15_000
+      : stageIndex === 5
+        ? context.isChampion ? 250_000 : context.currentRank && context.currentRank <= 5 ? 100_000 : context.currentRank ? 55_000 : 25_000
+        : stageIndex === 6
+          ? context.currentRank && context.currentRank <= 5 ? 600_000 : context.currentRank ? 220_000 : 75_000
+          : stageIndex === 7 ? 1_500_000 : 12_000_000
+  const commercialIncome = roundFinancialAmount(Math.max(200, Math.min(commercialCap, rawCommercialIncome)))
   return { routineCost, standardCost, premiumCost, safeInvestment, ambitiousInvestment, supplementalIncome, commercialIncome }
 }
 
@@ -3094,7 +3127,11 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
             ? 75_000
             : stageIndex === 3 && notoriety >= 90
               ? 45_000
-        : [0, 0, 500, 2_000, 8_000, 100_000, 250_000, 750_000, 1_500_000][stageIndex] ?? 40_000
+        : stageIndex === 5
+          ? narrativeContext?.isChampion ? 120_000 : narrativeContext?.currentRank && narrativeContext.currentRank <= 5 ? 55_000 : narrativeContext?.currentRank ? 30_000 : 12_000
+          : stageIndex === 6
+            ? narrativeContext?.currentRank && narrativeContext.currentRank <= 5 ? 220_000 : narrativeContext?.currentRank ? 90_000 : 30_000
+            : [0, 0, 300, 1_200, 5_000, 12_000, 30_000, 450_000, 1_500_000][stageIndex] ?? 20_000
       const controversyPenalty = Math.max(.45, 1 - controversy * .006)
       const sponsorMomentum = Math.min(1.25, 1 + careerStats.titleDefenses * .03)
       const publicityValue = Math.max(500, Math.round(basePublicity * getPurseMultiplier(notoriety) * controversyPenalty * sponsorMomentum))
@@ -4189,6 +4226,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     progress.week,
     progress.gflTitleShotBlockedUntil,
   )
+  const projectedTitleName = progress.stageIndex === 4
+    ? `Ceinture ${leagueRoute.proPrivate}`
+    : progress.stageIndex === 5
+      ? 'Ceinture mondiale GFL'
+      : 'Ceinture mondiale UTC'
   const bmfOfferPending = progress.bmfArc?.status === 'offered'
   const currentPurse = Math.round(getFightPurse(progress.stageIndex, notoriety, progress.record, careerStats, {
     rank: playerLeagueRank,
@@ -4202,6 +4244,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     notoriety,
     currentPurse,
     careerEarnings: finances.careerEarnings,
+    isChampion: isCurrentLeagueChampion,
     age,
     currentCountryId: activeCountryId,
     currentRank: playerLeagueRank,
@@ -4877,7 +4920,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         traits.composure = clamp(traits.composure + reactionFit.modifier, 25, 95)
         traits.confidence = clamp(traits.confidence + Math.max(0, reactionFit.modifier), 25, 95)
         if (choice.reaction === 'trash-talk' || choice.reaction === 'showmanship' || choice.reaction === 'luxury') {
-          traits.notoriety = clamp(traits.notoriety + reactionFit.modifier * careerIdentity.mediaGrowth, 0, 100)
+          // L'effet de notoriété porté par la réponse a déjà été pondéré par le
+          // profil média ci-dessus. La réaction personnalise surtout la popularité
+          // et ne doit pas doubler artificiellement le même gain public.
           traits.popularity = clamp(traits.popularity + reactionFit.modifier * careerIdentity.mediaGrowth, 25, 95)
         }
       }
@@ -4917,6 +4962,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const nextMonth = current.week + monthsPassed
       const nextAge = getCareerAge(identity.age, nextMonth)
       const agedTraits = applyVeteranDeclineAcrossPeriod(traits, identity.age, current.week, nextMonth)
+      agedTraits.notoriety = scaleNotorietyProgress(current.traits.notoriety, agedTraits.notoriety, current.stageIndex)
       const inactiveQuarters = current.weeksSinceFight >= 2
         ? Math.max(0, Math.floor((current.weeksSinceFight + monthsPassed) / 3) - Math.floor(current.weeksSinceFight / 3))
         : 0
@@ -5775,17 +5821,17 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       if (fight.specialCareerFight) {
         const previousFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
         const notorietyGain = fight.specialCareerFight === 'street-origin'
-          ? won ? 7 : 3
+          ? won ? 4 : 2
           : fight.specialCareerFight === 'street-audition'
-            ? won ? 7 : 2
-            : won ? 10 : 5
+            ? won ? 5 : 2
+            : won ? 7 : 3
         const streetTechniqueGain = fight.specialCareerFight === 'street-return' ? 0 : won ? .8 : .45
         const traits = {
           ...traitsAfterRound,
           technique: clamp(traitsAfterRound.technique + streetTechniqueGain, 25, 95),
           fightIq: clamp(traitsAfterRound.fightIq + (won ? .75 : .5), 25, 95),
           defense: clamp(traitsAfterRound.defense + (won ? .7 : .45), 25, 95),
-          notoriety: clamp(traitsAfterRound.notoriety + notorietyGain, 0, 100),
+          notoriety: scaleNotorietyProgress(traitsAfterRound.notoriety, traitsAfterRound.notoriety + notorietyGain, current.stageIndex),
           confidence: clamp(traitsAfterRound.confidence + (won ? 2 : -1), 25, 95),
           resilience: clamp(traitsAfterRound.resilience + (won ? 1.5 : 2), 25, 95),
         }
@@ -5927,7 +5973,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         ...traitsAfterRound,
         composure: clamp(traitsAfterRound.composure + (won ? 1 : formativeAmateurLoss ? 0 : -1) - (!formativeAmateurLoss && !won && wasAlreadyOnLosingStreak ? 1 : 0), 25, 95),
         confidence: clamp(traitsAfterRound.confidence + (won ? 1 : formativeAmateurLoss ? -1 : -2) - (!formativeAmateurLoss && !won && wasAlreadyOnLosingStreak ? 1 : 0), 25, 95),
-        notoriety: clamp(traitsAfterRound.notoriety + fightNotoriety, 0, 100),
+        notoriety: scaleNotorietyProgress(traitsAfterRound.notoriety, traitsAfterRound.notoriety + fightNotoriety, current.stageIndex),
       }
       const prospectAlreadyUnlocked = badges.includes(promisingProspectBadge)
       const promisingProspectUnlocked = !prospectAlreadyUnlocked && isPromisingProspectRun(record, current.stageIndex)
@@ -5951,12 +5997,14 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         traits.fightIq = clamp(traits.fightIq + 2, 25, 95)
         traits.composure = clamp(traits.composure + 2, 25, 95)
         traits.confidence = clamp(traits.confidence + 3, 25, 95)
-        traits.notoriety = clamp(traits.notoriety + 4, 0, 100)
+        traits.notoriety = scaleNotorietyProgress(traits.notoriety, traits.notoriety + 4, current.stageIndex)
       }
       let stageIndex = isBmfFight ? current.stageIndex : nextStageIndex(current.stageIndex, record, won, getOverall(traits))
       let utcWins = current.utcWins ?? 0
       let nextActiveContract = current.activeContract ?? null
       let pendingContractOffer = current.pendingContractOffer ?? null
+      let pendingContractExit = current.pendingContractExit ?? null
+      let contractMarket = current.contractMarket ?? null
       let privateRankingPoints = current.privateRankingPoints ?? 0
       let gflRankingPoints = current.gflRankingPoints ?? (current.stageIndex === 5 ? current.privateRankingPoints ?? 0 : 0)
       let gflRecentResults = [...(current.gflRecentResults ?? [])]
@@ -6275,10 +6323,25 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           } else {
             stageIndex = 4
             gflRankingPoints = 0
-            nextActiveContract = { league: 'private', organization: leagueRoute.proPrivate, cycle: 1, totalFights: 5, completed: 0, wins: 0, losses: 0, purseMultiplier: .9 }
+            nextActiveContract = null
             pendingContractOffer = null
+            contractMarket = {
+              targetLeague: 'private',
+              nextOfferMonth: current.week + 2,
+              declinedOffers: 0,
+              questionsBeforeNextOffer: 1,
+              declinedOrganizations: ['GFL · Global Fighters League'],
+              leagueCooldowns: { gfl: current.week + 12 },
+            }
+            pendingContractExit = {
+              league: 'gfl',
+              organization: 'GFL · Global Fighters League',
+              contractRecord: `${updatedContract.wins}-${updatedContract.losses}`,
+              message: 'Vos performances sur ce cycle n’ont pas convaincu les organisateurs. Le contrat arrive à son terme et ne sera pas renouvelé.',
+              nextStep: `Vous devenez agent libre. Votre manager cherchera une offre en ligue privée ; aucun contrat ne sera signé automatiquement.`,
+            }
             gflReentryBlockedUntil = current.week + 12
-            contractJournal.push(`Expulsion de la GFL après un contrat terminé à ${updatedContract.wins}-${updatedContract.losses}. Retour en ligue privée et douze mois sans nouvelle offre.`)
+            contractJournal.push(`FIRED · La GFL ne renouvelle pas le contrat terminé à ${updatedContract.wins}-${updatedContract.losses}. Statut d’agent libre et douze mois sans nouvelle offre GFL.`)
           }
         } else if (
           won
@@ -6352,6 +6415,13 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               proposedFights: 5,
               proposedPurseMultiplier: 1,
               proposedPursePerFight: getFightPurse(5, traits.notoriety, record, current.careerStats),
+            }
+            pendingContractExit = {
+              league: 'utc',
+              organization: 'UTC · United Titan Championship',
+              contractRecord: `${updatedContract.wins}-${updatedContract.losses}`,
+              message: `Avec ${Math.round(contractWinRate * 100)} % de victoires sur ce cycle, vos performances n’ont pas convaincu la direction de l’UTC. Votre contrat ne sera pas renouvelé.`,
+              nextStep: 'La GFL propose une relance de cinq combats. Vous pourrez accepter cette offre ou tester librement le marché.',
             }
             contractJournal.push('Bilan UTC insuffisant : sortie de l’élite et proposition de relance en GFL.')
           }
@@ -6580,6 +6650,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         stageIndex,
         activeContract: nextActiveContract,
         pendingContractOffer,
+        pendingContractExit,
+        contractMarket,
         regionalRebuildFailures,
         forcedRetirementReason,
         utcWins,
@@ -6710,6 +6782,10 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       activeFight: null,
       lastResult: null,
     }))
+  }
+
+  function dismissContractExit() {
+    setProgress((current) => ({ ...current, pendingContractExit: null }))
   }
 
   function acceptBoxingCrossover() {
@@ -7267,7 +7343,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         </div>
       </header>
 
-      {decisionReveal ? (
+      {progress.pendingContractExit ? (
+        <ContractExitScreen notice={progress.pendingContractExit} onContinue={dismissContractExit} />
+      ) : decisionReveal ? (
         <DecisionRevealScreen reveal={decisionReveal} progress={progress} onContinue={() => setDecisionReveal(null)} />
       ) : progress.phase === 'boxing-offer' && progress.boxingCrossover ? (
         <BoxingCrossoverOffer identity={identity} crossover={progress.boxingCrossover} onAccept={acceptBoxingCrossover} onDecline={declineBoxingCrossover} />
@@ -7393,8 +7471,19 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             ) : null}
 
             {fightOfferAvailable ? (
-              <section className="mma-matchmaking-offer">
-                <span className="mma-kicker">PROPOSITION DE COMBAT · {scheduledFightDate.label.toUpperCase()}</span>
+              <section className={`mma-matchmaking-offer${projectedLeagueTitleFight ? ' is-title-fight' : ''}`}>
+                <span className="mma-kicker">{projectedLeagueTitleFight
+                  ? `${isCurrentLeagueChampion ? 'DÉFENSE DE CEINTURE' : 'COMBAT POUR LA CEINTURE'} · 5 ROUNDS · ${scheduledFightDate.label.toUpperCase()}`
+                  : `PROPOSITION DE COMBAT · ${scheduledFightDate.label.toUpperCase()}`}</span>
+                {projectedLeagueTitleFight ? (
+                  <div className="mma-title-fight-alert">
+                    <small>{isCurrentLeagueChampion ? 'VOTRE TITRE EST EN JEU' : 'UNE CEINTURE EST EN JEU'}</small>
+                    <strong>{projectedTitleName}</strong>
+                    <span>{isCurrentLeagueChampion
+                      ? 'Cinq rounds pour défendre votre règne face au prochain prétendant.'
+                      : 'Cinq rounds pour devenir champion. Ce combat comptera parmi les moments majeurs de votre carrière.'}</span>
+                  </div>
+                ) : null}
                 <h2>Accepter {upcomingOpponent} ?</h2>
                 <p>{upcomingOpponentProfile.countryName} · {upcomingArchetype} · {upcomingOpponentRecord} · niveau estimé {Math.round(proposedOpponentRating)}</p>
                 <div className="mma-win-estimate">
@@ -7404,7 +7493,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                 </div>
                 <div className="mma-matchmaking-choices">
                   <button type="button" onClick={() => answerFightOffer('accept')}>
-                    <strong>Accepter le combat</strong>
+                    <strong>{projectedLeagueTitleFight
+                      ? isCurrentLeagueChampion ? 'Accepter la défense de titre' : 'Accepter le combat pour la ceinture'
+                      : 'Accepter le combat'}</strong>
                     <span>Conserver cette opposition et la date proposée.</span>
                     <small>Chance estimée · {estimatedWinChance}%</small>
                   </button>
@@ -7537,7 +7628,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               </div>
             ) : null}
 
-            <div className={`mma-fight-callout ${isFreeAgent ? 'is-free-agent' : ''}`}>
+            <div key={`${opponentAnnounced ? upcomingOpponent : 'opponent-pending'}-${scheduledFightDate.month}-${scheduledFightDate.year}`} className={`mma-fight-callout ${isFreeAgent ? 'is-free-agent' : ''}`}>
               <div className="mma-opponent-preview">
                 <span className="mma-opponent-avatar" aria-hidden="true">{isFreeAgent ? 'FA' : opponentAnnounced ? upcomingOpponent.split(' ').map((part) => part[0]).join('').slice(0, 2) : '?'}</span>
                 <div className="mma-opponent-identity">
@@ -7795,7 +7886,7 @@ function BoxingFightScreen({ identity, crossover, legendaryMomentum, onChoose }:
           return <span className={result ? result.won ? 'won' : 'lost' : index + 1 === crossover.round ? 'current' : ''} key={index}>R{index + 1}</span>
         })}
       </div>
-      {lastRound ? <div className="mma-last-round"><p>{lastRound.text}</p><strong>Round {lastRound.round} · {lastRound.won ? '10-9 pour votre combattant' : '9-10 pour le champion'}</strong></div> : null}
+      {lastRound ? <div key={lastRound.round} className="mma-last-round"><p>{lastRound.text}</p><strong>Round {lastRound.round} · {lastRound.won ? '10-9 pour votre combattant' : '9-10 pour le champion'}</strong></div> : null}
       <div className="mma-round-question">
         <span className="mma-kicker">LECTURE DU ROUND</span>
         <h2>{situation.prompt}</h2>
@@ -7956,6 +8047,25 @@ function WeightClassResultScreen({ identity, challenge, finances, onRematch, onC
         {(['time', 'injury', 'fortune'] as UltimateRematchCost[]).map((cost) => <button type="button" key={cost} onClick={() => onRematch(cost)}>{getUltimateRematchCostLabel(cost, finances ?? { cash: 0, careerEarnings: 0, careerExpenses: 0, investments: 0 })}</button>)}
       </div> : null}
       <button type="button" onClick={onContinue}>{wonQuest || failed ? 'Découvrir l’héritage final' : challenge.fightIndex === 0 ? 'Affronter le Top 3' : 'Combattre pour la seconde ceinture'}</button>
+    </section>
+  )
+}
+
+function ContractExitScreen({ notice, onContinue }: { notice: ContractExitNotice; onContinue: () => void }) {
+  return (
+    <section className={`mma-contract-exit mma-contract-exit-${notice.league}`}>
+      <div className="mma-contract-exit-card">
+        <span className="mma-kicker">FIN DE CONTRAT · {notice.organization.toUpperCase()}</span>
+        <div className="mma-fired-stamp" aria-label="Contrat non renouvelé">FIRED!</div>
+        <small>VOTRE CONTRAT N'A PAS ÉTÉ RENOUVELÉ</small>
+        <h1>{notice.organization} vous libère</h1>
+        <p>{notice.message}</p>
+        <div className="mma-contract-exit-record">
+          <span><small>BILAN DU CONTRAT</small><strong>{notice.contractRecord}</strong></span>
+          <span><small>PROCHAINE ÉTAPE</small><strong>{notice.nextStep}</strong></span>
+        </div>
+        <button type="button" onClick={onContinue}>{notice.league === 'utc' ? 'Étudier la relance proposée' : 'Reprendre ma carrière comme agent libre'}</button>
+      </div>
     </section>
   )
 }
@@ -8227,7 +8337,7 @@ function FightScreen({ fight, identity, nickname, domains, styleId, badges, onPl
       {fight.rounds.length > 0 ? (
         <>
           <div className="mma-round-history">{fight.rounds.map((round) => <span className={round.won ? 'won' : 'lost'} key={round.round}>R{round.round} · {round.won ? 'Gagné' : 'Perdu'}</span>)}</div>
-          {lastRound ? <div className="mma-last-round"><p>{lastRound.text}</p>{lastRound.event ? <strong>{lastRound.event}</strong> : null}{lastRound.badgeNote ? <small>{lastRound.badgeNote}</small> : null}</div> : null}
+          {lastRound ? <div key={lastRound.round} className="mma-last-round"><p>{lastRound.text}</p>{lastRound.event ? <strong>{lastRound.event}</strong> : null}{lastRound.badgeNote ? <small>{lastRound.badgeNote}</small> : null}</div> : null}
         </>
       ) : null}
       <div className="mma-round-question">
@@ -8256,7 +8366,7 @@ function NightclubFightScreen({ identity, fight, onChoose }: { identity: Fighter
     <section className="mma-fight-screen mma-nightclub-fight">
       <div className="mma-fight-title"><span>ALTERCATION PRIVÉE · COMBAT FICTIF</span><h1>ROUND {fight.round} / 3</h1><p>Aucun salaire, aucun arbitre, aucune défaite possible · seules les conséquences médiatiques sont réelles.</p></div>
       <div className="mma-matchup"><div><small>CHAMPION MMA</small><strong>{identity.firstName} {identity.lastName}</strong><span>Contrôle total</span></div><b>VS</b><div><small>PROVOCATEUR · 0-0</small><strong>L’inconnu de la soirée</strong><span>Niveau très inférieur</span></div></div>
-      {lastRound ? <div className="mma-last-round"><p>{lastRound.text}</p></div> : null}
+      {lastRound ? <div key={lastRound.round} className="mma-last-round"><p>{lastRound.text}</p></div> : null}
       <div className="mma-round-question"><span className="mma-kicker">LA SALLE VOUS REGARDE</span><h2>Comment gérez-vous ce round ?</h2></div>
       <div className="mma-round-choices">{choices.map((choice) => <FightChoice key={choice.id} cue={choice.cue} title={choice.title} detail={choice.detail} onClick={() => onChoose(choice.id)} />)}</div>
     </section>
@@ -8429,4 +8539,49 @@ export function DoubleUtcChampionPreview() {
     lastFightWon: true,
   }
   return <main className="mma-career mma-tier-champion"><WeightClassResultScreen identity={previewIdentity} challenge={previewChallenge} onContinue={() => window.history.back()} /></main>
+}
+
+type AnimationPreviewKind = 'decision' | 'round' | 'contract' | 'opponent' | 'language' | 'drawers'
+
+export function AnimationPreview({ kind }: { kind: string }) {
+  const [replayKey, setReplayKey] = useState(0)
+  const previewKind = (['decision', 'round', 'contract', 'opponent', 'language', 'drawers'].includes(kind) ? kind : 'decision') as AnimationPreviewKind
+  const titles: Record<AnimationPreviewKind, string> = {
+    decision: 'Conséquences d’une décision',
+    round: 'Transition entre deux rounds',
+    contract: 'Proposition de contrat',
+    opponent: 'Annonce du prochain adversaire',
+    language: 'Confirmation de langue',
+    drawers: 'Ouverture du dossier de carrière',
+  }
+
+  const content = previewKind === 'decision' ? (
+    <section className="mma-decision-reveal choice-tone-wise">
+      <div className="mma-decision-reveal-card">
+        <span className="mma-kicker">CONSÉQUENCES DE VOTRE CHOIX</span><i>CHOIX MAÎTRISÉ</i><small>Le camp touche à sa fin</small>
+        <h2>Vous accordez une journée au repos actif</h2><p>Le corps récupère sans perdre le rythme. Votre équipe apprécie cette décision lucide.</p>
+        <div className="mma-decision-outcomes"><span className="outcome-positive"><small>Préparation</small><strong>+4</strong></span><span className="outcome-positive"><small>Fatigue</small><strong>−12</strong></span><span className="outcome-positive"><small>Confiance du staff</small><strong>+3</strong></span></div>
+        <button type="button">Continuer</button>
+      </div>
+    </section>
+  ) : previewKind === 'round' ? (
+    <section className="mma-fight-screen"><div className="mma-fight-title"><span>GFL · COMBAT CLASSÉ</span><h1>ROUND 3 / 3</h1><p>Le combat reste serré. Votre lecture du dernier round peut tout changer.</p></div>
+      <div className="mma-round-history"><span className="won">R1 · Gagné</span><span className="lost">R2 · Perdu</span></div>
+      <div className="mma-last-round"><p>Votre série de low kicks ralentit nettement les entrées en lutte adverses.</p><strong>La jambe avant de votre rival commence à céder.</strong></div>
+      <div className="mma-round-question"><span className="mma-kicker">PLAN DU ROUND 3</span><h2>Quelle stratégie imposez-vous ?</h2></div>
+      <div className="mma-round-choices"><button type="button"><span>PRESSION</span><strong>Continuer les low kicks</strong><p>Attaquer la mobilité avant de chercher l’ouverture.</p><small>Usure progressive</small></button><button type="button"><span>LUTTE</span><strong>Changer de niveau</strong><p>Surprendre avec une entrée en double-leg.</p><small>Contrôle</small></button><button type="button"><span>RISQUE</span><strong>Coude retourné</strong><p>Jouer le coup spectaculaire au moment où il avance.</p><small>KO possible</small></button></div>
+    </section>
+  ) : previewKind === 'contract' ? (
+    <section className="mma-motion-stage"><section className="mma-contract-offer"><span className="mma-kicker">DÉCISION DE CARRIÈRE · CONTRAT</span><h2>L’UTC vous ouvre ses portes</h2><p>Votre série de victoires en GFL attire l’organisation la plus prestigieuse au monde.</p>
+      <div className="mma-contract-value"><span><small>ORGANISATION</small><strong>UTC</strong></span><span><small>SALAIRE / COMBAT</small><strong>85 000 $</strong></span><span><small>BONUS DE VICTOIRE</small><strong>+85 000 $</strong></span><span><small>DURÉE</small><strong>5 combats</strong></span></div>
+      <div><button type="button">Signer à l’UTC</button><button type="button" className="secondary">Rester en GFL</button></div></section></section>
+  ) : previewKind === 'opponent' ? (
+    <section className="mma-motion-stage"><div className="mma-fight-callout"><div className="mma-opponent-preview"><span className="mma-opponent-avatar">IK</span><div className="mma-opponent-identity"><small>PROCHAINE OPPOSITION</small><strong>Ilian Kovalenko</strong><span>Lutteur pression · 18-3</span></div><div className="mma-next-fight-date"><small>COMBAT FIXÉ</small><strong>OCTOBRE 2034</strong><span>Camp de 10 semaines</span></div></div></div></section>
+  ) : previewKind === 'language' ? (
+    <section className="mma-motion-stage"><div className="language-confirmation-backdrop"><section className="language-confirmation" role="dialog"><span>LANGUAGE · IDIOMA · LANGUE</span><h2>Recommencer la carrière ?</h2><p>Êtes-vous sûr de vouloir changer de langue ? La carrière sera remise à zéro.</p><small>Nouvelle langue : EN</small><div><button type="button" className="secondary">Annuler</button><button type="button" className="confirm">Changer de langue</button></div></section></div></section>
+  ) : (
+    <section className="mma-motion-stage"><aside className="mma-motion-drawers"><details className="mma-side-drawer" open><summary><span>Profil & entourage</span><small>Personnalité, lifestyle et badges</small></summary><div className="mma-side-drawer-content"><div className="mma-lifestyle-card"><small>VIE PERSONNELLE</small><strong>Discipline professionnelle</strong><p>Votre entourage protège votre concentration avant les combats majeurs.</p></div></div></details><details className="mma-side-drawer"><summary><span>Classement de la ligue</span><small>Top 15 GFL</small></summary><div className="mma-side-drawer-content"><p>Ouvrez ce dossier pour consulter le classement complet.</p></div></details><details className="mma-side-drawer"><summary><span>Journal de carrière</span><small>6 événements récents</small></summary><div className="mma-side-drawer-content"><p>Votre dernière victoire vous propulse dans le top 10.</p></div></details></aside></section>
+  )
+
+  return <main className="mma-career mma-motion-preview"><header><span>APERÇU D’ANIMATION</span><strong>{titles[previewKind]}</strong><button type="button" onClick={() => setReplayKey((value) => value + 1)}>Rejouer l’effet</button></header><div key={replayKey} className="mma-motion-preview-content">{content}</div></main>
 }

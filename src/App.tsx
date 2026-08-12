@@ -30,6 +30,7 @@ const MmaCareerGame = lazy(() => import('./MmaCareerGame'))
 const BmfVictoryPreview = lazy(() => import('./MmaCareerGame').then((module) => ({ default: module.BmfVictoryPreview })))
 const BoxingGalaVictoryPreview = lazy(() => import('./MmaCareerGame').then((module) => ({ default: module.BoxingGalaVictoryPreview })))
 const DoubleUtcChampionPreview = lazy(() => import('./MmaCareerGame').then((module) => ({ default: module.DoubleUtcChampionPreview })))
+const AnimationPreview = lazy(() => import('./MmaCareerGame').then((module) => ({ default: module.AnimationPreview })))
 
 type Screen = 'home' | 'country' | 'identity' | 'style' | 'physique' | 'origin' | 'adolescence' | 'entourage' | 'amateur' | 'summary' | 'career'
 
@@ -300,6 +301,11 @@ function App() {
 
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview') === 'double-utc-champion') {
     return <Suspense fallback={<main className="app-shell"><p className="career-loading">Préparation du couronnement ultime…</p></main>}><DoubleUtcChampionPreview /></Suspense>
+  }
+
+  const animationPreview = import.meta.env.DEV ? new URLSearchParams(window.location.search).get('preview') : null
+  if (animationPreview?.startsWith('motion-')) {
+    return <Suspense fallback={<main className="app-shell"><p className="career-loading">Chargement de l’aperçu animé…</p></main>}><AnimationPreview kind={animationPreview.slice(7)} /></Suspense>
   }
 
   if (screen === 'home') {

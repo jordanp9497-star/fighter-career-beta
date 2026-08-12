@@ -50,7 +50,7 @@ export function getDecisionFollowerDelta({ category, notorietyDelta, buzz = 0, s
   const signal = notorietyDelta + buzz * .12
   if (Math.abs(signal) < .1) return 0
 
-  const stageScale = [350, 700, 1_200, 2_500, 6_000, 14_000, 32_000, 44_000, 55_000][clamp(Math.round(stageIndex), 0, 8)]
+  const stageScale = [220, 420, 750, 1_500, 3_500, 7_500, 18_000, 28_000, 40_000][clamp(Math.round(stageIndex), 0, 8)]
   const categoryMultiplier = category === 'Média'
     ? 1
     : category === 'Événement spécial'
@@ -58,7 +58,7 @@ export function getDecisionFollowerDelta({ category, notorietyDelta, buzz = 0, s
       : category === 'Lifestyle'
         ? .45
         : .28
-  const maximumGain = stageIndex >= 6 ? 350_000 : stageIndex === 5 ? 180_000 : stageIndex === 4 ? 100_000 : 45_000
+  const maximumGain = stageIndex >= 7 ? 240_000 : stageIndex === 6 ? 150_000 : stageIndex === 5 ? 75_000 : stageIndex === 4 ? 40_000 : 18_000
   const maximumLoss = Math.min(
     Math.max(500, currentFollowers * .06),
     stageIndex >= 6 ? 180_000 : stageIndex === 5 ? 90_000 : 35_000,
@@ -127,7 +127,7 @@ export function getFightFollowerDelta(context: FightFollowerContext): number {
     return roundedFollowerCount(Math.min(specialFight === 'boxing-gala' ? 8_000_000 : 5_500_000, base))
   }
 
-  const winBase = [700, 1_200, 2_200, 5_000, 13_000, 38_000, 115_000, 175_000, 220_000][clamp(Math.round(stageIndex), 0, 8)]
+  const winBase = [450, 800, 1_500, 3_500, 8_000, 22_000, 70_000, 120_000, 170_000][clamp(Math.round(stageIndex), 0, 8)]
   if (won) {
     const raw = winBase * (finish ? 1.38 : 1) * (spectacular ? 1.32 : 1) + Math.min(currentFollowers * .008, 55_000)
     return roundedFollowerCount(Math.min(650_000, raw))
