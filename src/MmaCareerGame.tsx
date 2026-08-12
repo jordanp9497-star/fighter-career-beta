@@ -1158,8 +1158,9 @@ export function getOverall(traits: TraitScores) {
 function applyFightExperience(traits: TraitScores, fight: ActiveFight, won: boolean, stageIndex: number, fighterPotential: number) {
   const evolved = { ...traits }
   const before = getDomains(traits)
-  const gain = won ? 0.2 : 0.08
-  const focusGain = won ? 0.45 : 0.18
+  const formativeAmateurLoss = !won && stageIndex <= 1
+  const gain = won ? 0.2 : formativeAmateurLoss ? 0.12 : 0.08
+  const focusGain = won ? 0.45 : formativeAmateurLoss ? 0.25 : 0.18
   const gains: Partial<Record<TraitKey, number>> = {
     technique: gain,
     grappling: gain,
@@ -2770,6 +2771,21 @@ export function getStreetAuditionOpponentRating(overall: number, approach: Stree
 export function getStreetProbationOpponentRating(overall: number, completedFights: number): number {
   const progression = completedFights <= 0 ? 3 : 5
   return clamp(Math.round(overall + progression), completedFights <= 0 ? 58 : 60, completedFights <= 0 ? 61 : 63)
+}
+
+export function getEarlyCareerMatchmakingRating(
+  rawRating: number,
+  stageIndex: number,
+  overall: number,
+  amateurFights: number,
+  styleId = 'mma-school',
+) {
+  if (stageIndex < 0 || stageIndex > 2) return rawRating
+  const expectedOverall = [55, 60, 65][stageIndex]
+  const levelAdjustment = clamp(Math.round(overall - expectedOverall), -3, 3)
+  const debutProtection = amateurFights === 0 && overall <= expectedOverall ? 1 : 0
+  const styleAdjustment = styleId === 'striking-school' ? 2 : styleId === 'ground-school' ? -1 : 0
+  return clamp(rawRating + levelAdjustment + styleAdjustment - debutProtection, 45, 68)
 }
 
 export function getStreetOriginQuestion(progress: CareerProgress, city: string): CampQuestion {
@@ -4449,7 +4465,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     const youngChampionMomentum = current.stageIndex === 8
       ? currentAge < 36 ? 6 : currentAge < 38 ? 4 : 2
       : 0
-    return careerStages[current.stageIndex].baseRating
+    const rawRating = careerStages[current.stageIndex].baseRating
       + experienceBonus
       + Math.min(6, Math.floor((current.controversy ?? 0) / 12))
       + (current.stageIndex === 4 && livePrivateRank ? Math.max(0, Math.floor((16 - livePrivateRank) / 3)) : 0)
@@ -4460,6 +4476,13 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       - youngChampionMomentum
       + seededIndex(current.opponentSeed ?? 1, 43, 4) - 1
       + adjustment
+    return getEarlyCareerMatchmakingRating(
+      rawRating,
+      current.stageIndex,
+      getOverall(current.traits),
+      current.record.amateurWins + current.record.amateurLosses,
+      style.id,
+    )
   }
 
   function createScheduledFight(current: CareerProgress): ActiveFight {
@@ -5899,10 +5922,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         : isBmfFight ? getBmfNotorietyDelta(false, false) : current.stageIndex >= 6 ? -4 : current.stageIndex >= 4 ? -3 : -1
       const fightNotoriety = rawFightNotoriety > 0 ? Math.max(1, Math.round(rawFightNotoriety * fightIdentity.mediaGrowth)) : rawFightNotoriety
       const wasAlreadyOnLosingStreak = (current.recentResults ?? []).at(-1) === 'L'
+      const formativeAmateurLoss = !won && current.stageIndex <= 1
       const outcomeTraits = {
         ...traitsAfterRound,
-        composure: clamp(traitsAfterRound.composure + (won ? 1 : -1) - (!won && wasAlreadyOnLosingStreak ? 1 : 0), 25, 95),
-        confidence: clamp(traitsAfterRound.confidence + (won ? 1 : -2) - (!won && wasAlreadyOnLosingStreak ? 1 : 0), 25, 95),
+        composure: clamp(traitsAfterRound.composure + (won ? 1 : formativeAmateurLoss ? 0 : -1) - (!formativeAmateurLoss && !won && wasAlreadyOnLosingStreak ? 1 : 0), 25, 95),
+        confidence: clamp(traitsAfterRound.confidence + (won ? 1 : formativeAmateurLoss ? -1 : -2) - (!formativeAmateurLoss && !won && wasAlreadyOnLosingStreak ? 1 : 0), 25, 95),
         notoriety: clamp(traitsAfterRound.notoriety + fightNotoriety, 0, 100),
       }
       const prospectAlreadyUnlocked = badges.includes(promisingProspectBadge)
