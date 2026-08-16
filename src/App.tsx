@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { Analytics } from '@vercel/analytics/react'
 import CountryFlag from './CountryFlag'
 import cageMmaVictoire from './assets/scenes/cage-mma-victoire.png'
 import { getScoreColor } from './scoreColor'
@@ -374,6 +375,7 @@ function App() {
           </div>
           </div>
         </details>
+        <Analytics />
       </main>
     )
   }
@@ -412,6 +414,7 @@ function App() {
           onReturnToMenu={returnToMainMenu}
         />
         </Suspense>
+        <Analytics />
       </>
     )
   }
@@ -591,6 +594,7 @@ function App() {
           </button>
         )}
       </div>
+      <Analytics />
     </main>
   )
 }
