@@ -46,6 +46,25 @@ export function getMmaOverall(traits: TraitScores) {
   return Math.round((domains.striking + domains.wrestling + domains.ground + domains.defense + domains.cardio) / 5)
 }
 
+export function hasEliteMmaSpecialty(
+  styleId: string,
+  traits: TraitScores,
+  league: 'gfl' | 'utc',
+) {
+  const domains = getMmaDomains(traits)
+  const offensiveThreshold = league === 'utc' ? 85 : 82
+  const supportThreshold = league === 'utc' ? 75 : 72
+
+  if (styleId === 'striking-school') {
+    return domains.striking >= offensiveThreshold + 4 && domains.defense >= supportThreshold + 4
+  }
+  if (styleId === 'ground-school') {
+    return (domains.wrestling + domains.ground) / 2 >= offensiveThreshold + 5
+      && Math.max(domains.defense, domains.cardio) >= supportThreshold + 6
+  }
+  return false
+}
+
 export function getMmaCombatProfile(traits: TraitScores): MmaCombatProfile {
   const domains = getMmaDomains(traits)
   const rankedDomains = (Object.entries(domains) as Array<[keyof typeof domains, number]>).sort((a, b) => b[1] - a[1])
@@ -58,7 +77,7 @@ export function getMmaCombatProfile(traits: TraitScores): MmaCombatProfile {
     pressure: domains.cardio + Math.max(0, traits.resilience - 50) * .2 + Math.max(0, traits.confidence - 50) * .08,
   }
   const rankedProfiles = (Object.entries(scores) as Array<[Exclude<MmaCombatArchetypeId, 'complete'>, number]>).sort((a, b) => b[1] - a[1])
-  const isComplete = rankedDomains[0][1] - rankedDomains.at(-1)![1] <= 5 || rankedProfiles[0][1] - rankedProfiles[1][1] < 1.5
+  const isComplete = rankedDomains[0][1] - rankedDomains.at(-1)![1] <= 6
   const id: MmaCombatArchetypeId = isComplete ? 'complete' : rankedProfiles[0][0]
   const titles: Record<MmaCombatArchetypeId, string> = {
     sniper: 'Sniper',

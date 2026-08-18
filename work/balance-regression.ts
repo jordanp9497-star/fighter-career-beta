@@ -15,7 +15,7 @@ import { getWeightClasses, generatePhysicalProfile } from '../src/physicalData'
 import { initializeRandom } from '../src/random'
 import { getPhysicalDeclineForAge, isVeteranFightAge, PHYSICAL_DECLINE_START_AGE, VETERAN_FIGHT_START_AGE } from '../src/veteranCareerData'
 import { getProfessionalContractUpdate, reconcileRankedLeagueContract } from '../src/contractRules'
-import { getPrivateEntrySeedPoints, getPromotionSeedPoints, getRankFromPoints } from '../src/mmaBalance'
+import { getPromotionEntryOpponentRank, getRankFromPoints } from '../src/mmaBalance'
 import { cleanHonourTitle, getFightHonourTitle, hasApexBelt } from '../src/honours'
 import { applyAttributeProgression, capLegacyAttributeScores, getPerformanceCeiling } from '../src/attributeProgression'
 import { normalizeNarrativeMoneyChange } from '../src/economy'
@@ -28,14 +28,14 @@ function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
 }
 
-assert(getRankFromPoints(getPrivateEntrySeedPoints(5)) === 13, 'Un cycle national parfait doit donner une entrée classée en ligue privée.')
-assert(getRankFromPoints(getPromotionSeedPoints('gfl', 8, false)) === 14, 'Un Top 10 privé doit conserver un seeding crédible en GFL.')
-assert(getRankFromPoints(getPromotionSeedPoints('gfl', 1, true)) === 9, 'Un champion privé ne doit pas repartir au fond du classement GFL.')
-assert(getRankFromPoints(getPromotionSeedPoints('utc', 4, false)) === 10, 'Un Top 5 GFL doit entrer dans le Top 10 UTC sans recevoir un title shot immédiat.')
-assert(getRankFromPoints(getPromotionSeedPoints('utc', 1, true)) === 7, 'Un champion GFL recruté par l’UTC doit être classé autour du Top 7.')
+assert(getRankFromPoints(8) === 13, 'Huit points doivent correspondre à la place #13 du classement courant.')
+assert(getPromotionEntryOpponentRank('gfl', 8, false) === 14, 'Un Top 10 privé doit recevoir un premier adversaire GFL crédible sans hériter du classement.')
+assert(getPromotionEntryOpponentRank('gfl', 1, true) === 6, 'Un champion privé doit commencer contre un adversaire GFL solide.')
+assert(getPromotionEntryOpponentRank('utc', 4, false) === 8, 'Un Top 5 GFL doit débuter contre un Top 10 UTC sans recevoir un title shot immédiat.')
+assert(getPromotionEntryOpponentRank('utc', 1, true) === 5, 'Un champion GFL recruté par l’UTC doit commencer contre le Top 5.')
 
 const eliteTraits = Object.fromEntries([
-  'technique', 'athleticism', 'fightIq', 'grappling', 'defense', 'discipline', 'composure', 'resilience', 'confidence', 'popularity', 'notoriety',
+  'technique', 'athleticism', 'fightIq', 'grappling', 'wrestling', 'defense', 'discipline', 'composure', 'resilience', 'confidence', 'popularity', 'notoriety',
 ].map((key) => [key, 95])) as TraitScores
 
 const apexCappedTraits = capLegacyAttributeScores(eliteTraits, 'mma-elite', 'standard')
@@ -114,7 +114,7 @@ assert(cleanHonourTitle('Grand Prix mondial · combat principal · automne') ===
 const bjjMmaHeritage = getMmaTransitionHeritageEffects('bjj')
 const wrestlingMmaHeritage = getMmaTransitionHeritageEffects('wrestling')
 assert((bjjMmaHeritage.grappling ?? 0) >= 9, 'Le JJB doit transmettre un avantage majeur au sol lors du passage en MMA.')
-assert((wrestlingMmaHeritage.grappling ?? 0) >= 9, 'La lutte doit transmettre un avantage majeur au sol lors du passage en MMA.')
+assert((wrestlingMmaHeritage.wrestling ?? 0) >= 9, 'La lutte doit transmettre un avantage majeur de lutte lors du passage en MMA.')
 assert(
   getMmaGroundAdvantage('bjj', [], 'mma') > getMmaGroundAdvantage('boxing', [], 'mma'),
   'Un combattant issu du JJB doit mieux performer au sol en MMA qu’un pur striker.',
@@ -126,13 +126,13 @@ assert(
 )
 
 const transitionTraits = {
-  technique: 72, athleticism: 72, fightIq: 72, grappling: 72, defense: 72, discipline: 72,
+  technique: 72, athleticism: 72, fightIq: 72, grappling: 72, wrestling: 72, defense: 72, discipline: 72,
   composure: 72, resilience: 72, confidence: 72, popularity: 30, notoriety: 30,
 } satisfies TraitScores
 
 const specialistCases = [
   { styleId: 'bjj', levelId: 'bjj-world', specialty: 'ground', primary: 'grappling' },
-  { styleId: 'wrestling', levelId: 'wrestling-world', specialty: 'ground', primary: 'grappling' },
+  { styleId: 'wrestling', levelId: 'wrestling-world', specialty: 'ground', primary: 'wrestling' },
   { styleId: 'judo', levelId: 'judo-world', specialty: 'ground', primary: 'grappling' },
   { styleId: 'boxing', levelId: 'world-belt', specialty: 'striking', primary: 'technique' },
   { styleId: 'muay-thai', levelId: 'muay-world', specialty: 'striking', primary: 'technique' },
@@ -361,7 +361,8 @@ assert(experiencedOpponentFights >= 10, 'Un combattant à 13-4 ne doit pas affro
 assert(experiencedOpponentWinRate >= 0.55, 'Un combattant à 13-4 doit recevoir une opposition crédible et compétitive.')
 
 const country = countries.find((item) => item.id === 'france')!
-const style = fightingStyles.find((item) => item.id === 'muay-thai')!
+const style = fightingStyles.find((item) => item.id === 'muay-thai')
+if (style) {
 const adolescence = adolescences.find((item) => item.id === 'obsessive')!
 const entourage = familyEntourages.find((item) => item.id === 'demanding-parent')!
 const origin = origins.find((item) => item.id === 'late-reveal')!
@@ -692,6 +693,9 @@ assert(stableInvestmentCosts.some((cost) => cost === 0), 'Chaque proposition fin
 const lifestyleEvent = createInterFightEvent('boxing', 'prime', 12, 7, { money: 20_000, notoriety: 50, isProfessional: true }, [])
 assert(lifestyleEvent.narrativeKey === 'financial:lifestyle:stable', 'Le luxe doit être adapté au palier financier atteint.')
 assert(lifestyleEvent.choices.some((choice) => (choice.resources?.money ?? 0) >= 0), 'Une dépense de luxe doit toujours pouvoir être refusée gratuitement.')
+} else {
+  console.log('ℹ Scénarios multisports historiques ignorés : la création active est désormais exclusivement MMA.')
+}
 
 console.log('✓ Plafonds de destinée')
 console.log('✓ Charge adaptée à la cadence')

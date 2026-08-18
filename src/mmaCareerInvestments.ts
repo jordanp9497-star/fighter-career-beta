@@ -1,7 +1,19 @@
 export const MAX_RELOCATIONS_PER_CAREER = 2
 
-export function shouldOfferCareerRelocation(relocationCount = 0) {
-  return relocationCount < MAX_RELOCATIONS_PER_CAREER
+export function getCareerRelocationCostMultiplier(relocationCount = 0) {
+  return relocationCount > 0 ? 1.6 : 1
+}
+
+export function getCareerRelocationReserve(currentPurse: number, standardCampCost: number) {
+  return Math.max(1_000, Math.round(Math.max(currentPurse * 2, standardCampCost * 2)))
+}
+
+export function canAffordCareerRelocation(cash: number, relocationCost: number, reserve: number) {
+  return cash >= relocationCost + reserve
+}
+
+export function shouldOfferCareerRelocation(relocationCount = 0, currentMonth = 0, cooldownUntil = 0) {
+  return relocationCount < MAX_RELOCATIONS_PER_CAREER && currentMonth >= cooldownUntil
 }
 
 export type InvestmentRisk = 'prudent' | 'modéré' | 'élevé' | 'spéculatif'

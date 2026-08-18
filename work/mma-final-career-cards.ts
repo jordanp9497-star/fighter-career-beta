@@ -1,12 +1,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { adolescences, calculateTraits, countries, familyEntourages, fightingStyles, getAmateurStarts, origins, type TraitKey, type TraitScores } from '../src/gameData'
-import { calculatePersonality, derivePersonalityBadges, evolvePersonality, getCareerIdentityModifiers, type NarrativeReaction, type PersonalityKey } from '../src/fighterPersonality'
-import { getMmaCombatProfile, getMmaDomains, getMmaOverall } from '../src/mmaAttributes'
-import { getMmaStyleBadge } from '../src/mmaBadges'
+import { calculatePersonality, derivePersonalityBadges, evolvePersonality, getCareerIdentityModifiers, MAX_ACTIVE_PERSONALITY_BADGES, type NarrativeReaction, type PersonalityKey } from '../src/fighterPersonality'
+import { getMmaCombatProfile, getMmaDomains, getMmaOverall, hasEliteMmaSpecialty } from '../src/mmaAttributes'
+import { getMmaStyleBadge, MMA_STYLE_BADGE_UNLOCK_PROGRESS } from '../src/mmaBadges'
 import { applyMmaCoachTrainingBonus } from '../src/mmaCoaches'
 import { applyMmaCountryTrainingBonus, getMmaTeamFocusTrainingGains, type MmaTeamFocus } from '../src/mmaCountryTraining'
-import { UTC_DISMISSAL_LOSS_STREAK, shouldDismissFromUtc } from '../src/mmaBalance'
+import { canOfferBmfChampionship, evaluateUtcRecruitment, isUtcTitleShotEligible, UTC_DISMISSAL_LOSS_STREAK, shouldDismissFromUtc } from '../src/mmaBalance'
+import { canAffordCareerRelocation, getCareerRelocationCostMultiplier, getCareerRelocationReserve } from '../src/mmaCareerInvestments'
 import { BOXING_GALA_LEGACY_THRESHOLD, getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, isPerfectLegacyRecord } from '../src/mmaEndgame'
 import { getWeightClasses } from '../src/physicalData'
 
@@ -36,7 +37,7 @@ function pick<T>(random: () => number, values: readonly T[]) {
 
 function chooseFocus(random: () => number, styleId: string): MmaTeamFocus {
   const roll = random()
-  if (styleId === 'striking-school') return roll < .62 ? 'striking' : roll < .78 ? 'complete' : roll < .9 ? 'wrestling' : 'ground'
+  if (styleId === 'striking-school') return roll < .5 ? 'striking' : roll < .7 ? 'complete' : roll < .85 ? 'wrestling' : 'ground'
   if (styleId === 'ground-school') return roll < .42 ? 'ground' : roll < .7 ? 'wrestling' : roll < .88 ? 'complete' : 'striking'
   return roll < .5 ? 'complete' : roll < .68 ? 'striking' : roll < .84 ? 'wrestling' : 'ground'
 }
@@ -53,7 +54,7 @@ function train(traits: TraitScores, focus: MmaTeamFocus, coachTier: number, coun
 }
 
 function stageOpponentRating(stage: number, random: () => number) {
-  const baselines = [46, 50, 54, 59, 66, 73, 80, 87, 91]
+  const baselines = [46, 50, 54, 59, 68, 77, 84, 87, 91]
   return (baselines[stage] ?? 91) + (random() - .5) * 9
 }
 
@@ -65,12 +66,13 @@ function fightWinChance(traits: TraitScores, stage: number, random: () => number
   return clamp(.54 + playerMastery + (score - opponent) * .028, .18, .95)
 }
 
-function nextStage(stage: number, proWins: number, utcWins: number, overall: number, gflChampion: boolean, utcChampion: boolean) {
+function nextStage(stage: number, proWins: number, overall: number, utcTitleEligible: boolean, utcChampion: boolean, currentYear: number, gflReentryYear: number, nationalQualified: boolean, privateQualified: boolean) {
   if (utcChampion) return 8
-  if (stage >= 6 && utcWins >= 5 && overall >= 82) return 7
-  if (stage >= 5 && ((proWins >= 13 && overall >= 74) || gflChampion)) return 6
-  if (stage >= 4 && proWins >= 8 && overall >= 68) return 5
-  if (stage >= 3 && proWins >= 3 && overall >= 63) return 4
+  if (stage >= 6 && utcTitleEligible) return 7
+  if (stage >= 6) return stage
+  if (stage >= 5) return stage
+  if (stage === 4 && privateQualified && proWins >= 8 && overall >= 68 && currentYear >= gflReentryYear) return 5
+  if (stage === 3 && nationalQualified && proWins >= 3 && overall >= 63) return 4
   return stage
 }
 
@@ -146,6 +148,9 @@ interface FinalCard {
   boxingGalaWon: boolean
   doubleUtcEligible: boolean
   doubleUtcWon: boolean
+  reachedUtc: boolean
+  notoriety: number
+  utcTitleFailures: number
 }
 
 const stageNames = ['Amateur local', 'Amateur national', 'Amateur élite', 'Professionnel national', 'Ligue privée', 'GFL', 'UTC', 'Prétendant UTC', 'Champion UTC']
@@ -182,15 +187,32 @@ function simulateCareer(index: number): FinalCard {
   let stage = 0
   let amateurWins = 0
   let amateurLosses = 0
+  let amateurFinishes = 0
   let proWins = 0
   let proLosses = 0
   let utcWins = 0
+  let gflFights = 0
+  let gflWins = 0
+  let gflFinishes = 0
+  let gflResults: Array<'W' | 'L'> = []
   let kos = 0
   let submissions = 0
   let fortune = 600
   let notoriety = traits.notoriety
   let currentCountry = country
   let relocations = 0
+  let lastRelocationOfferYear = -99
+  let gflReentryYear = 0
+  let utcRecruitmentAttempts = 0
+  let utcApproachCooldownYear = 0
+  let reachedUtc = false
+  let utcTitleFailures = 0
+  let nationalFights = 0
+  let nationalWins = 0
+  let nationalQualified = false
+  let privateFights = 0
+  let privateWins = 0
+  let privateQualified = false
   let gflChampion = false
   let utcChampion = false
   let titleDefenses = 0
@@ -214,12 +236,18 @@ function simulateCareer(index: number): FinalCard {
       traits[trait] = Math.min(ceiling, traits[trait] + (.2 + random() * .22) * identity.sportGrowth)
     }
 
-    if (relocations < 2 && year >= 3 && year % 4 === 3) {
+    if (relocations < 2 && year >= 3 && year - lastRelocationOfferYear >= (relocations === 0 ? 4 : 5)) {
+      lastRelocationOfferYear = year
       const destination = pick(random, countries.filter((candidate) => candidate.id !== currentCountry.id))
-      if (random() < .58) {
+      const currentPurse = [150, 300, 800, 1_500, 6_000, 28_000, 95_000, 240_000, 650_000][stage] ?? 650_000
+      const standardCampCost = Math.max(120, currentPurse * .14)
+      const relocationCost = Math.round(Math.max(1_500, currentPurse * .75) * getCareerRelocationCostMultiplier(relocations))
+      const reserve = getCareerRelocationReserve(currentPurse, standardCampCost)
+      const acceptanceChance = relocations === 0 ? .31 : .22
+      if (canAffordCareerRelocation(fortune, relocationCost, reserve) && random() < acceptanceChance) {
         currentCountry = destination
         relocations += 1
-        fortune = Math.max(0, fortune - Math.max(600, Math.round((stage + 1) * 2_500 * (.65 + random()))))
+        fortune -= relocationCost
       }
     }
 
@@ -230,6 +258,7 @@ function simulateCareer(index: number): FinalCard {
 
     const fightsThisYear = age < 18 ? 1 : stage <= 2 ? 2 + (random() < .35 ? 1 : 0) : age >= 36 ? 1 + (random() < .35 ? 1 : 0) : 2
     for (let fight = 0; fight < fightsThisYear; fight += 1) {
+      const stageAtStart = stage
       const win = random() < fightWinChance(traits, stage, random, playerMastery)
       const domain = getMmaDomains(traits)
       const finishChance = clamp(.17 + (Math.max(domain.striking, domain.ground) - 55) * .009, .08, .58)
@@ -241,9 +270,40 @@ function simulateCareer(index: number): FinalCard {
         if (win) proWins += 1
         else proLosses += 1
       }
+      if (stageAtStart === 3) {
+        nationalFights += 1
+        nationalWins += win ? 1 : 0
+        if (nationalFights >= 3) {
+          nationalQualified = nationalWins >= 2
+          nationalFights = 0
+          nationalWins = 0
+        }
+      }
+      if (stageAtStart === 4) {
+        privateFights += 1
+        privateWins += win ? 1 : 0
+        if (privateFights >= 3) {
+          privateQualified = privateWins >= 2
+          if (!privateQualified) {
+            stage = 3
+            nationalQualified = false
+            nationalFights = 0
+            nationalWins = 0
+          }
+          privateFights = 0
+          privateWins = 0
+        }
+      }
       if (finish) {
+        if (stage <= 2) amateurFinishes += 1
         if (domain.ground > domain.striking && random() < .68) submissions += 1
         else kos += 1
+      }
+      if (stageAtStart === 5) {
+        gflFights += 1
+        gflWins += win ? 1 : 0
+        gflFinishes += finish ? 1 : 0
+        gflResults = [...gflResults, win ? 'W' : 'L'].slice(-5)
       }
       if (stage >= 6) {
         utcResults = [...utcResults, win ? 'W' : 'L'].slice(-UTC_DISMISSAL_LOSS_STREAK)
@@ -263,20 +323,77 @@ function simulateCareer(index: number): FinalCard {
       fortune += Math.round(purse * (win ? 1.75 : 1) + sponsor)
       fortune -= Math.round(Math.max(300, purse * (.17 + random() * .14)))
 
-      if (stage === 5 && !gflChampion && proWins >= 12 && getMmaOverall(traits) >= 80 && random() < .17) {
+      const overall = getMmaOverall(traits)
+      const eliteGflSpecialty = hasEliteMmaSpecialty(style.id, traits, 'gfl')
+      if (stageAtStart === 5 && !gflChampion && gflWins >= 4 && gflResults.slice(-4).every((result) => result === 'W') && overall >= (eliteGflSpecialty ? 79 : 84) && random() < .3) {
         gflChampion = true
         belts.push('Ceinture mondiale GFL')
       }
-      if (stage === 7 && !utcChampion && win && getMmaOverall(traits) >= 84 && random() < .5) {
+      const promisingProspect = amateurWins >= 8 && amateurLosses === 0 && amateurFinishes >= 4
+      const utcTitleEligible = isUtcTitleShotEligible(
+        utcWins >= (promisingProspect ? 2 : 3) ? 2 : null,
+        utcResults,
+        proWins / Math.max(1, proWins + proLosses),
+        overall,
+        year * 12,
+        0,
+        promisingProspect,
+        hasEliteMmaSpecialty(style.id, traits, 'utc'),
+      )
+      if (stageAtStart === 7 && !utcChampion && win) {
         utcChampion = true
         stage = 8
         if (!belts.includes('Ceinture mondiale UTC')) belts.push('Ceinture mondiale UTC')
+      } else if (stageAtStart === 7 && !win) {
+        utcTitleFailures += 1
+        stage = 6
       } else if (stage === 8 && utcChampion) {
         if (win) titleDefenses += 1
         else utcChampion = false
       }
-      stage = nextStage(stage, proWins, utcWins, getMmaOverall(traits), gflChampion, utcChampion)
-      if (stage <= 2 && amateurWins + amateurLosses >= 6 && amateurWins >= 4) stage = 3
+      if (stageAtStart === 5) {
+        const recruitment = evaluateUtcRecruitment({
+          professionalWins: proWins,
+          professionalLosses: proLosses,
+          overall: overall - (style.id === 'mma-school' ? 1 : 0),
+          notoriety,
+          gflRank: gflWins > 0 ? Math.max(2, 16 - gflWins * 3) : null,
+          isGflChampion: gflChampion,
+          gflContractCompleted: gflFights,
+          gflContractWins: gflWins,
+          gflContractTotal: 5,
+          gflFinishes,
+          gflRecentResults: gflResults,
+          hasPromisingProspectBadge: promisingProspect,
+          hasEliteSpecialty: hasEliteMmaSpecialty(style.id, traits, 'utc'),
+          age,
+          currentMonth: year * 12,
+          utcApproachCooldownUntil: utcApproachCooldownYear * 12,
+          recruitmentAttempts: utcRecruitmentAttempts,
+        })
+        if (win && recruitment.eligible) {
+          stage = 6
+          reachedUtc = true
+        } else if (gflFights >= 5) {
+          if (year >= utcApproachCooldownYear) {
+            utcRecruitmentAttempts += 1
+            utcApproachCooldownYear = year + Math.min(5, 2 + Math.max(0, utcRecruitmentAttempts - 1))
+          }
+          if (gflWins < 3) {
+            stage = 4
+            gflReentryYear = year + 2
+          }
+          gflFights = 0
+          gflWins = 0
+          gflFinishes = 0
+          gflResults = []
+        }
+      }
+      const stageBeforePromotion = stage
+      stage = nextStage(stage, proWins, overall, utcTitleEligible, utcChampion, year, gflReentryYear, nationalQualified, privateQualified)
+      if (stageBeforePromotion === 3 && stage === 4) nationalQualified = false
+      if (stageBeforePromotion === 4 && stage === 5) privateQualified = false
+      if (stage <= 2 && amateurWins + amateurLosses >= 8 && amateurWins >= 5) stage = 3
     }
     const annualLivingCost = stage < 3 ? 1_200 : [0, 0, 0, 2_000, 6_000, 18_000, 40_000, 70_000, 110_000][stage]
     fortune = Math.max(0, Math.round(fortune - annualLivingCost * (.75 + random() * .5) + fortune * (stage >= 5 ? .025 : .01)))
@@ -287,11 +404,29 @@ function simulateCareer(index: number): FinalCard {
     adolescenceId: adolescence.id,
     entourageId: entourage.id,
     amateurStartId: amateurStart.id,
-  }).map((badge) => badge.title)
-  if (amateurWins >= 5 && amateurLosses === 0) badges.push('Pépite prometteuse')
-  if (chaosSuccesses >= 3) badges.push(getMmaStyleBadge(style.id).title)
+  }).slice(0, MAX_ACTIVE_PERSONALITY_BADGES).map((badge) => badge.title)
+  if (amateurWins >= 8 && amateurLosses === 0 && amateurFinishes >= 4) badges.push('Pépite prometteuse')
+  if (chaosSuccesses >= MMA_STYLE_BADGE_UNLOCK_PROGRESS) badges.push(getMmaStyleBadge(style.id).title)
   if (kos >= 6 && random() < .48) badges.push('KO de la soirée')
-  if (stage >= 6 && badges.includes('Bad Boy') && random() < .28) {
+  const hasBadBoyBadge = badges.includes('Bad Boy')
+  const bmfHeat = Math.min(3, Math.floor(chaosSuccesses / 2))
+    + Math.min(1, Math.floor((kos + submissions) / 8))
+    + Math.min(2, Math.floor(utcWins / 4))
+    + (utcTitleFailures > 0 ? 2 : 0)
+    + (utcChampion ? 2 : 0)
+    + (utcWins >= 6 ? 2 : 0)
+  const bmfOffered = canOfferBmfChampionship({
+    hasBadBoyBadge,
+    bmfHeat,
+    notoriety,
+    hasUtcTitleFailure: utcTitleFailures > 0,
+    isUtcChampion: utcChampion,
+    isEstablishedUtcFighter: utcWins >= 6,
+    isUnderUtcContract: reachedUtc,
+    hasPendingDecision: false,
+    alreadyHandled: false,
+  }) && random() < .4
+  if (bmfOffered && random() < clamp(.42 + playerMastery + (getMmaOverall(traits) - 80) * .02, .28, .82)) {
     badges.push('Baddest Motherfucker')
     if (!belts.includes('Ceinture BMF')) belts.push('Ceinture BMF')
   }
@@ -339,12 +474,15 @@ function simulateCareer(index: number): FinalCard {
     badges: uniqueBadges,
     finalStage: stageNames[stage] ?? 'UTC',
     overall: getMmaOverall(traits),
-    combatProfile: getMmaCombatProfile(traits).label,
+    combatProfile: getMmaCombatProfile(traits).title,
     titleDefenses,
     boxingEligible,
     boxingGalaWon,
     doubleUtcEligible,
     doubleUtcWon,
+    reachedUtc,
+    notoriety,
+    utcTitleFailures,
   }
 }
 
@@ -357,6 +495,25 @@ const medianFortune = fortunes[Math.floor(fortunes.length / 2)]
 const badgeCounts = new Map<string, number>()
 for (const card of cards) for (const badge of card.badges) badgeCounts.set(badge, (badgeCounts.get(badge) ?? 0) + 1)
 const mostCommonBadges = [...badgeCounts.entries()].sort((left, right) => right[1] - left[1]).slice(0, 5)
+const styleSummary = Object.fromEntries(fightingStyles.map((style) => {
+  const styleCards = cards.filter((card) => card.style === style.shortName)
+  const reachedUtc = styleCards.filter((card) => card.reachedUtc).length
+  const utcChampions = styleCards.filter((card) => card.belts.some((belt) => belt.includes('UTC'))).length
+  const bmfChampions = styleCards.filter((card) => card.belts.includes('Ceinture BMF')).length
+  return [style.shortName, {
+    careers: styleCards.length,
+    reachedUtc,
+    reachedUtcPercent: Math.round(reachedUtc / Math.max(1, styleCards.length) * 10_000) / 100,
+    averageNote: Math.round(styleCards.reduce((total, card) => total + card.score, 0) / Math.max(1, styleCards.length) * 10) / 10,
+    utcChampions,
+    utcChampionPercent: Math.round(utcChampions / Math.max(1, styleCards.length) * 10_000) / 100,
+    bmfChampions,
+    bmfChampionPercent: Math.round(bmfChampions / Math.max(1, styleCards.length) * 10_000) / 100,
+    averageNotoriety: Math.round(styleCards.reduce((total, card) => total + card.notoriety, 0) / Math.max(1, styleCards.length) * 10) / 10,
+    utcTitleFailures: styleCards.reduce((total, card) => total + card.utcTitleFailures, 0),
+    averageFortune: Math.round(styleCards.reduce((total, card) => total + card.fortune, 0) / Math.max(1, styleCards.length)),
+  }]
+}))
 
 mkdirSync(outputDirectory, { recursive: true })
 const prefix = `mma-${sampleCount}-final-career-cards`
@@ -390,6 +547,7 @@ const summary = {
   legends: cards.filter((card) => card.score >= 90).length,
   perfectScores: cards.filter((card) => card.score === 100).length,
   utcChampions: cards.filter((card) => card.belts.some((belt) => belt.includes('UTC'))).length,
+  reachedUtc: cards.filter((card) => card.reachedUtc).length,
   bmfChampions: cards.filter((card) => card.belts.includes('Ceinture BMF')).length,
   boxingEligible: cards.filter((card) => card.boxingEligible).length,
   boxingGalaWinners: cards.filter((card) => card.boxingGalaWon).length,
@@ -397,7 +555,9 @@ const summary = {
   doubleUtcWinners: cards.filter((card) => card.doubleUtcWon).length,
   careersWithBadges: cards.filter((card) => card.badges.length > 0).length,
   relocationDistribution: Object.fromEntries([0, 1, 2].map((count) => [count, cards.filter((card) => card.relocations === count).length])),
+  finalStageDistribution: Object.fromEntries(stageNames.map((stage) => [stage, cards.filter((card) => card.finalStage === stage).length])),
   mostCommonBadges: Object.fromEntries(mostCommonBadges),
+  styleSummary,
 }
 writeFileSync(resolve(outputDirectory, `${prefix}-summary.json`), JSON.stringify(summary, null, 2), 'utf8')
 console.log(JSON.stringify(summary, null, 2))

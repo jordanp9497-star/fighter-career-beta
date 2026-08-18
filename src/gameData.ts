@@ -493,7 +493,7 @@ export const fightingStyles: FightingStyle[] = [
     shortName: 'Striker',
     description: 'Construire une avance en boxe, kicks, déplacements et gestion de la distance.',
     detail: 'Son striking est déjà dangereux, mais la lutte défensive et le sol seront ses premiers grands chantiers.',
-    effects: { technique: 9, athleticism: 5, defense: 5, confidence: 2, grappling: -6, wrestling: -6 },
+    effects: { technique: 10, athleticism: 6, fightIq: 3, grappling: -4, wrestling: -4, defense: 6, discipline: 1, confidence: 2 },
     careerPaths: ['MMA amateur', 'Ligues professionnelles nationales', 'GFL', 'UTC'],
     olympicPath: false,
   },

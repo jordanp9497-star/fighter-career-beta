@@ -19,6 +19,13 @@ export function getLeagueStandingRank(rawRank: number | null, isChampion = false
   return rawRank === 1 ? 2 : rawRank
 }
 
+/** Un adversaire ne peut jamais occuper la ligne déjà réservée au joueur. */
+export function getAvailableOpponentRank(preferredRank: number, displayedPlayerRank: number | null, maximumRank = 15) {
+  const rank = Math.max(1, Math.min(maximumRank, Math.round(preferredRank)))
+  if (rank !== displayedPlayerRank) return rank
+  return rank < maximumRank ? rank + 1 : rank - 1
+}
+
 /**
  * Un classement appartient à son organisation et n'est jamais transféré.
  * Le parcours précédent détermine seulement le calibre du premier adversaire.
@@ -68,13 +75,14 @@ export function isGflTitleShotEligible(
   overall: number,
   currentMonth: number,
   blockedUntil: number,
+  hasEliteSpecialty = false,
 ): boolean {
   const titleRun = recentResults.slice(-4)
   return rank !== null && rank <= 2
     && titleRun.length === 4
     && titleRun.every((result) => result === 'W')
-    && professionalWinRate >= .8
-    && overall >= 86
+    && professionalWinRate >= .75
+    && overall >= (hasEliteSpecialty ? 79 : 84)
     && currentMonth >= blockedUntil
 }
 
@@ -86,14 +94,16 @@ export function isUtcTitleShotEligible(
   currentMonth: number,
   blockedUntil: number,
   hasPromisingProspectBadge = false,
+  hasEliteSpecialty = false,
 ): boolean {
-  const requiredWins = hasPromisingProspectBadge ? 2 : 3
-  const titleRun = recentResults.slice(-requiredWins)
+  const requiredFights = hasPromisingProspectBadge ? 2 : 3
+  const titleRun = recentResults.slice(-requiredFights)
+  const requiredWins = 2
   return rank !== null && rank <= 2
-    && titleRun.length === requiredWins
-    && titleRun.every((result) => result === 'W')
-    && professionalWinRate >= (hasPromisingProspectBadge ? .78 : .8)
-    && overall >= (hasPromisingProspectBadge ? 87 : 88)
+    && titleRun.length === requiredFights
+    && titleRun.filter((result) => result === 'W').length >= requiredWins
+    && professionalWinRate >= (hasPromisingProspectBadge ? .7 : .72)
+    && overall >= (hasPromisingProspectBadge && hasEliteSpecialty ? 82 : hasEliteSpecialty ? 83 : hasPromisingProspectBadge ? 84 : 85)
     && currentMonth >= blockedUntil
 }
 
@@ -126,10 +136,12 @@ export interface UtcRecruitmentInput {
   gflFinishes?: number
   gflRecentResults?: Array<'W' | 'L'>
   hasPromisingProspectBadge?: boolean
+  hasEliteSpecialty?: boolean
   age: number
   currentMonth: number
   utcReentryBlockedUntil?: number
   utcApproachCooldownUntil?: number
+  recruitmentAttempts?: number
 }
 
 export interface UtcRecruitmentDecision {
@@ -153,8 +165,8 @@ export interface UtcRecruitmentDecision {
 /**
  * Évalue plusieurs portes d'entrée indépendantes vers l'UTC.
  *
- * Un prospect performant peut être étudié après deux combats GFL ; un parcours
- * simplement solide doit en confirmer trois. Les cooldowns restent les seuls
+ * Un prospect performant peut être étudié après trois combats GFL ; un parcours
+ * simplement solide doit en confirmer quatre. Les cooldowns restent les seuls
  * flags capables de bloquer temporairement toutes les routes.
  */
 export function evaluateUtcRecruitment(input: UtcRecruitmentInput): UtcRecruitmentDecision {
@@ -167,68 +179,96 @@ export function evaluateUtcRecruitment(input: UtcRecruitmentInput): UtcRecruitme
   const recentResults = input.gflRecentResults ?? []
   const lastFightWon = recentResults.at(-1) === 'W'
   const lastTwoWon = recentResults.slice(-2).length === 2 && recentResults.slice(-2).every((result) => result === 'W')
+  const lastThreeWon = recentResults.slice(-3).length === 3 && recentResults.slice(-3).every((result) => result === 'W')
   const isRankedAt = (maximum: number) => input.gflRank !== null && input.gflRank <= maximum
-  const minimumOverall = input.hasPromisingProspectBadge ? -2 : 0
+  const minimumOverall = input.hasPromisingProspectBadge || input.hasEliteSpecialty ? -2 : 0
   const passedRoutes: UtcRecruitmentRoute[] = []
 
-  if (gflFights >= 2 && lastFightWon && input.isGflChampion) passedRoutes.push('gfl-champion')
+  if (gflFights >= 3 && lastFightWon && input.isGflChampion) passedRoutes.push('gfl-champion')
   if (
-    gflFights >= 2
+    gflFights >= 3
     && gflWins === gflFights
-    && lastTwoWon
+    && lastThreeWon
     && professionalWinRate >= .8
-    && input.overall >= 68 + minimumOverall
+    && input.overall >= 72 + minimumOverall
     && isRankedAt(15)
   ) passedRoutes.push('dominant-run')
   if (
-    gflFights >= 2
+    gflFights >= 3
     && lastFightWon
     && input.professionalLosses === 0
     && input.professionalWins >= 8
-    && input.overall >= 68 + minimumOverall
+    && input.overall >= 72 + minimumOverall
     && isRankedAt(15)
   ) passedRoutes.push('undefeated-prospect')
   if (
-    gflFights >= 2
-    && lastTwoWon
+    gflFights >= 3
+    && lastThreeWon
     && gflFinishes >= 2
-    && input.overall >= 68 + minimumOverall
+    && input.overall >= 72 + minimumOverall
     && isRankedAt(15)
   ) passedRoutes.push('finisher')
   if (
-    gflFights >= 2
+    gflFights >= 3
     && lastTwoWon
     && input.notoriety >= 80
-    && input.overall >= 66 + minimumOverall
+    && input.overall >= 70 + minimumOverall
     && isRankedAt(15)
   ) passedRoutes.push('media-star')
   if (
-    gflFights >= 3
+    gflFights >= 4
     && lastFightWon
-    && gflWins >= 2
-    && gflWinRate >= 2 / 3
-    && professionalWinRate >= .68
-    && input.overall >= 68 + minimumOverall
+    && gflWins >= 3
+    && gflWinRate >= .75
+    && professionalWinRate >= .7
+    && input.overall >= 72 + minimumOverall
     && isRankedAt(15)
   ) passedRoutes.push('sporting-merit')
   if (
     gflFights >= input.gflContractTotal
     && lastFightWon
-    && gflWins >= 3
-    && professionalWinRate >= .62
-    && input.overall >= 66 + minimumOverall
+    && gflWins >= 4
+    && professionalWinRate >= .65
+    && input.overall >= 73 + minimumOverall
     && isRankedAt(15)
   ) passedRoutes.push('contract-merit')
 
+  const attempts = Math.max(0, input.recruitmentAttempts ?? 0)
+  const qualifiedRoutes = attempts === 0
+    ? passedRoutes.filter((route) => route === 'gfl-champion' || (
+      gflFights >= input.gflContractTotal
+      && gflWins >= 4
+      && input.overall >= 75 + minimumOverall
+      && isRankedAt(8)
+    ))
+    : attempts === 1
+      ? passedRoutes.filter((route) => route === 'gfl-champion' || (
+        ['dominant-run', 'sporting-merit', 'finisher'].includes(route)
+        && gflFights >= 5
+        && gflWins >= 4
+        && lastThreeWon
+        && input.overall >= 76 + minimumOverall
+        && isRankedAt(5)
+      ) || (route === 'media-star' && input.notoriety >= 92 && gflWins >= 4 && input.overall >= 74 + minimumOverall))
+      : passedRoutes.filter((route) => route === 'gfl-champion' || (
+        route === 'dominant-run'
+        && gflFights >= 5
+        && gflWins === gflFights
+        && lastThreeWon
+        && input.overall >= 79 + minimumOverall
+        && isRankedAt(3)
+      ) || (route === 'media-star' && input.notoriety >= 95 && gflWins >= 4 && input.overall >= 77 + minimumOverall))
+
   const blockers: string[] = []
-  if (gflFights < 2) blockers.push('minimum-two-gfl-fights')
+  if (gflFights < 3) blockers.push('minimum-three-gfl-fights')
+  if (passedRoutes.length > 0 && qualifiedRoutes.length === 0) blockers.push(attempts === 0 ? 'first-contract-incomplete' : attempts === 1 ? 'second-dossier-standard' : 'veteran-dossier-standard')
   if (input.currentMonth < (input.utcReentryBlockedUntil ?? 0)) blockers.push('utc-reentry-cooldown')
   if (input.currentMonth < (input.utcApproachCooldownUntil ?? 0)) blockers.push('utc-approach-cooldown')
   if (input.age > 40 && !input.isGflChampion && input.notoriety < 90) blockers.push('late-career-window')
 
   return {
-    eligible: passedRoutes.length > 0 && blockers.length === 0,
-    route: passedRoutes[0] ?? null,
+    eligible: qualifiedRoutes.length > 0 && blockers.length === 0,
+    route: qualifiedRoutes[0] ?? null,
     passedRoutes,
     blockers,
     diagnostics: {
@@ -256,20 +296,25 @@ export function countsTowardLeagueContract(specialChampionship?: 'bmf') {
 
 export interface BmfOfferState {
   hasBadBoyBadge: boolean
+  bmfHeat?: number
+  notoriety?: number
   hasUtcTitleFailure: boolean
   isUtcChampion: boolean
+  isEstablishedUtcFighter?: boolean
   isUnderUtcContract: boolean
   hasPendingDecision: boolean
   alreadyHandled: boolean
 }
 
-/** La BMF reste un arc rare : Bad Boy confirmé, parcours UTC, et aucun autre choix bloquant. */
+/** La BMF récompense une vraie chaleur médiatique ; Bad Boy aide, sans devenir obligatoire. */
 export function canOfferBmfChampionship(state: BmfOfferState) {
-  return state.hasBadBoyBadge
+  const heat = state.bmfHeat ?? 0
+  return heat >= 8
+    && (state.notoriety ?? 0) >= 75
     && state.isUnderUtcContract
     && !state.hasPendingDecision
     && !state.alreadyHandled
-    && (state.hasUtcTitleFailure || state.isUtcChampion)
+    && (state.hasUtcTitleFailure || state.isUtcChampion || state.isEstablishedUtcFighter)
 }
 
 export function isGflBuyoutEligible(

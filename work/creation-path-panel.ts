@@ -50,11 +50,11 @@ function getOverall(domains: Domains) {
 }
 
 function potentialChance(overall: number, target: number) {
-  const minimum = overall + 10
-  const maximum = overall + 35
+  const minimum = Math.max(66, overall + 12)
+  const maximum = Math.min(95, overall + 30)
   if (minimum >= target) return 1
   if (maximum < target) return 0
-  return clamp((maximum - target) / 25, 0, 1)
+  return clamp((maximum - target) / Math.max(1, maximum - minimum), 0, 1)
 }
 
 function getWeightBand(limitKg: number) {
@@ -182,8 +182,8 @@ for (const country of countries) {
               const domains = getDomains(traits)
               const overall = getOverall(domains)
               const chance80 = potentialChance(overall, 80)
-              const maximumNaturalPotential = clamp(overall + 35, 64, 95)
-              const unfavorableNaturalPotential = clamp(overall + 10, 64, 95)
+              const maximumNaturalPotential = clamp(overall + 30, 66, 95)
+              const unfavorableNaturalPotential = clamp(overall + 12, 66, 95)
               const summitReachable = maximumNaturalPotential >= 80
               const meritReachable = Math.max(unfavorableNaturalPotential, 88) >= 80
               const viability = getViabilityIndex(traits, domains, overall, personality)
@@ -374,8 +374,8 @@ const report = {
     averageViabilityIndex: Math.round(averageViability * 10) / 10,
     viabilityStandardDeviation: Math.round(viabilityStdDev * 10) / 10,
     naturalPotential80ChanceRange: [Math.round(minimumPotential80Chance * 1000) / 10, Math.round(maximumPotential80Chance * 1000) / 10],
-    rngDominanceRatio: Math.round(25 / Math.max(1, maximumOverall - minimumOverall) * 10) / 10,
-    rngDominanceExplanation: 'Amplitude du tirage de potentiel (25) divisée par l’écart d’overall entre toutes les créations.',
+    rngDominanceRatio: Math.round(18 / Math.max(1, maximumOverall - minimumOverall) * 10) / 10,
+    rngDominanceExplanation: 'Amplitude du tirage de potentiel (18) divisée par l’écart d’overall entre toutes les créations.',
     weakestPath,
     strongestPath,
     safetyNets: {

@@ -10,6 +10,8 @@ export interface MmaBadgeDefinition {
 
 export type MmaBadgeFightPlan = 'striking' | 'takedown' | 'ground' | 'counter'
 
+export const MMA_STYLE_BADGE_UNLOCK_PROGRESS = 5
+
 export interface MmaStyleBadgeEffect {
   chaosPlans: readonly MmaBadgeFightPlan[]
   scenarioModifier: number

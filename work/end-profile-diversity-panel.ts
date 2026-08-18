@@ -28,9 +28,9 @@ function pick<T>(values: readonly T[]) {
 
 function chooseFocus(styleId: string): MmaTeamFocus {
   const roll = random()
-  if (styleId === 'striking-school') return roll < .7 ? 'striking' : roll < .85 ? 'complete' : roll < .925 ? 'wrestling' : 'ground'
-  if (styleId === 'ground-school') return roll < .45 ? 'ground' : roll < .75 ? 'wrestling' : roll < .9 ? 'complete' : 'striking'
-  return roll < .55 ? 'complete' : roll < .7 ? 'striking' : roll < .85 ? 'wrestling' : 'ground'
+  if (styleId === 'striking-school') return roll < .5 ? 'striking' : roll < .7 ? 'complete' : roll < .85 ? 'wrestling' : 'ground'
+  if (styleId === 'ground-school') return roll < .42 ? 'ground' : roll < .7 ? 'wrestling' : roll < .88 ? 'complete' : 'striking'
+  return roll < .5 ? 'complete' : roll < .68 ? 'striking' : roll < .84 ? 'wrestling' : 'ground'
 }
 
 const dominantDomains = new Map<string, number>()
@@ -46,23 +46,29 @@ for (let sample = 0; sample < sampleCount; sample += 1) {
   let traits = calculateTraits(choices)
   const personality = calculatePersonality(choices)
   const identity = getCareerIdentityModifiers(personality)
-  const ceiling = 82 + Math.floor(random() * 14)
-  const sessions = 72 + Math.floor(random() * 37)
+  const ceiling = 80 + Math.floor(random() * 19)
+  const careerYears = 22 + Math.floor(random() * 6)
   let focus = chooseFocus(style.id)
 
-  for (let session = 0; session < sessions; session += 1) {
-    if (session % 12 === 0) focus = chooseFocus(style.id)
-    const rate = .18 * identity.sportGrowth * (.85 + random() * .3)
-    const trainedGains: Partial<Record<TraitKey, number>> = {}
-    const nextTraits = { ...traits }
-    for (const [trait, gain] of Object.entries(getMmaTeamFocusTrainingGains(focus)) as [TraitKey, number][]) {
-      const before = nextTraits[trait]
-      nextTraits[trait] = Math.min(ceiling, before + gain * rate)
-      trainedGains[trait] = nextTraits[trait] - before
+  for (let year = 0; year < careerYears; year += 1) {
+    const sessions = 4 + Math.floor(random() * 3)
+    const coachTier = year < careerYears * .35 ? 0 : year < careerYears * .75 ? 1 : 2
+    for (let session = 0; session < sessions; session += 1) {
+      if (random() < .28) focus = chooseFocus(style.id)
+      const rate = identity.sportGrowth * (.65 + random() * .5)
+      const trainedGains: Partial<Record<TraitKey, number>> = {}
+      const nextTraits = { ...traits }
+      for (const [trait, gain] of Object.entries(getMmaTeamFocusTrainingGains(focus)) as [TraitKey, number][]) {
+        const before = nextTraits[trait]
+        nextTraits[trait] = Math.min(ceiling, before + gain * rate)
+        trainedGains[trait] = nextTraits[trait] - before
+      }
+      traits = applyMmaCoachTrainingBonus(nextTraits, coachTier, trainedGains, ceiling)
+      traits = applyMmaCountryTrainingBonus(traits, country.id, focus, ceiling, rate)
     }
-    const coachTier = session < sessions * .35 ? 0 : session < sessions * .75 ? 1 : 2
-    traits = applyMmaCoachTrainingBonus(nextTraits, coachTier, trainedGains, ceiling)
-    traits = applyMmaCountryTrainingBonus(traits, country.id, focus, ceiling, rate)
+    for (const trait of ['technique', 'athleticism', 'fightIq', 'grappling', 'wrestling', 'defense', 'discipline', 'composure', 'resilience', 'confidence'] as TraitKey[]) {
+      traits[trait] = Math.min(ceiling, traits[trait] + (.2 + random() * .22) * identity.sportGrowth)
+    }
   }
 
   const domains = getMmaDomains(traits)

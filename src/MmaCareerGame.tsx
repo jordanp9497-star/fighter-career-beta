@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import CountryFlag from './CountryFlag'
 import bmfVictoryMiami from './assets/scenes/bmf-victory-miami.png'
 import boxingGalaVictory from './assets/scenes/boxing-gala-victory.png'
@@ -20,20 +21,22 @@ import utcVictory from './assets/scenes/utc-victory.png'
 import type { PhysicalProfile } from './physicalData'
 import { countries, type ChoiceItem, type Country, type FighterIdentity, type FightingStyle, type TraitKey, type TraitScores } from './gameData'
 import { getMmaLeagueRoute, getTravelPlan } from './mmaLeagueRoutes'
-import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getBmfNotorietyDelta, getEliteCareerAcceleration, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentDecision, type UtcRecruitmentRoute } from './mmaBalance'
+import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getAvailableOpponentRank, getBmfNotorietyDelta, getEliteCareerAcceleration, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentDecision, type UtcRecruitmentRoute } from './mmaBalance'
 import { addUtcDivisionBelts, getMmaBeltName, getMmaChampionshipSummary, isGenericUtcBelt, reconcileMmaChampionshipStats, type MmaChampionshipStats, type MmaTitleReign } from './mmaChampionships'
 import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown, shouldPrioritizeUtcAfterGflRenewal, type ContractLeagueCooldowns } from './mmaContractMarket'
-import { getInvestmentVentureTemplate, MAX_RELOCATIONS_PER_CAREER, resolveInvestmentVenture, shouldOfferCareerRelocation, type InvestmentOutcome, type InvestmentVenture, type InvestmentVentureTemplate } from './mmaCareerInvestments'
+import { canAffordCareerRelocation, getCareerRelocationCostMultiplier, getCareerRelocationReserve, getInvestmentVentureTemplate, MAX_RELOCATIONS_PER_CAREER, resolveInvestmentVenture, shouldOfferCareerRelocation, type InvestmentOutcome, type InvestmentVenture, type InvestmentVentureTemplate } from './mmaCareerInvestments'
 import { getLuxuryExpenseAmount, getPassiveInvestmentAnnualReturn, getSpendingProfile } from './mmaFinancialBalance'
 import { derivePersonalityBadges, evolvePersonality, getCareerIdentityModifiers, getPersonalityArchetype, getPersonalityBadgeGameplayEffects, getPersonalityBadgeImpact, getReactionFit, MAX_ACTIVE_PERSONALITY_BADGES, personalityLabels, type NarrativeReaction, type PersonalityKey, type PersonalityScores } from './fighterPersonality'
 import { formatFighterName, pickFighterNickname } from './fighterNicknames'
 import { saveLegendLeaderboardEntry } from './legendLeaderboard'
 import { formatFollowerCount, getDecisionFollowerDelta, getFightFollowerDelta, getFollowerCount } from './followers'
-import { getMmaCombatProfile, getMmaDomains, getMmaOverall, getMmaPopularitySponsorFactor, getMmaProfileFightModifiers, getMmaPublicVisibility, getMmaStandardFinishChance, migrateMmaTraitScores } from './mmaAttributes'
-import { getMmaBadgeDefinition, getMmaStyleBadge, getMmaStyleBadgeEffect } from './mmaBadges'
+import { getMmaCombatProfile, getMmaDomains, getMmaOverall, getMmaPopularitySponsorFactor, getMmaProfileFightModifiers, getMmaPublicVisibility, getMmaStandardFinishChance, hasEliteMmaSpecialty, migrateMmaTraitScores } from './mmaAttributes'
+import { getMmaBadgeDefinition, getMmaStyleBadge, getMmaStyleBadgeEffect, MMA_STYLE_BADGE_UNLOCK_PROGRESS } from './mmaBadges'
 import { applyMmaCountryTrainingBonus, getMmaCountrySpecialization, getMmaDestinationEffects, getMmaTeamFocusTrainingGains } from './mmaCountryTraining'
 import { applyMmaCoachTrainingBonus, canOfferMmaCoachTier, getMmaCoachBonuses, getMmaCoachBonusSummary, shouldStarCoachLeave } from './mmaCoaches'
 import { BOXING_GALA_LEGACY_THRESHOLD, getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, getMmaLegacyAttributePoints, isPerfectLegacyRecord } from './mmaEndgame'
+import { canCareerQuestionChoiceCauseInjury, getCategoryAwareTraitEffects } from './mmaQuestionRules'
+import { getConsecutiveNemesisLosses, getNemesisCounterProfile, getNemesisPlanBonus, getWeakestSportingTrait, getWeaknessCampProfile, type NemesisPreparation } from './mmaNemesis'
 
 const defaultProgressSaveKey = 'fighter-career-progress-v2'
 
@@ -57,6 +60,7 @@ interface FightCampPreparation {
   takedownDefense: number
   lowKickGameplan: number
   opponentPlanChosen: boolean
+  nemesis?: NemesisPreparation
 }
 
 interface FighterInjury {
@@ -402,6 +406,8 @@ interface CareerProgress {
   contractMarket?: ContractMarket | null
   utcApproachDeclinedCycle?: number | null
   utcApproachCooldownUntil?: number
+  utcRecruitmentAttempts?: number
+  lastUtcDossierRejectionMonth?: number
   utcWins?: number
   majorLeagueWins?: number
   fighterNickname?: string | null
@@ -411,6 +417,7 @@ interface CareerProgress {
   countryEventSeen?: boolean
   relocationOffersSeen?: number
   relocationCount?: number
+  relocationCooldownUntil?: number
   investmentVentures?: InvestmentVenture[]
   investmentOutcomes?: InvestmentOutcome[]
   regionalRebuildFailures?: number
@@ -510,6 +517,7 @@ interface CampQuestionChoice {
   fatigue: number
   readiness: number
   money?: number
+  minimumCash?: number
   investment?: number
   investmentVenture?: InvestmentVentureTemplate
   pureLuxuryExpense?: boolean
@@ -530,6 +538,8 @@ interface CampQuestionChoice {
   protegeName?: string
   rankedCallout?: boolean
   tacticalPreparation?: Partial<FightCampPreparation>
+  nemesisPreparation?: NemesisPreparation
+  nemesisRematch?: { opponent: OpponentProfile; opponentRating: number }
   forcePersonalityBadge?: string
   forceCareerBadge?: string
   narrativeAction?: 'nightclub-fight' | 'underworld-deal' | 'yacht-party' | 'downfall' | 'street-origin-fight' | 'street-audition' | 'street-return-fight'
@@ -605,8 +615,8 @@ function buildCareerStages(countryId: string, waitingForTravel: boolean): Career
     { name: route.amateurNational, shortName: 'Amateur national', tier: 'amateur', baseRating: 59, objective: 'Atteindre 7 victoires et 65 % de réussite' },
     { name: route.proNational, shortName: 'Pro national', tier: 'pro', baseRating: 63, objective: 'Obtenir 4 victoires sur au moins 5 combats professionnels' },
     { name: route.proPrivate, shortName: 'Ligue privée', tier: 'pro', baseRating: 68, objective: 'Entrer dans le Top 15 puis atteindre le Top 8 sans perdre ses points' },
-    { name: 'GFL · Global Fighters League', shortName: 'GFL', tier: 'elite', baseRating: 74, objective: 'Remporter quatre combats GFL pour attirer l’UTC' },
-    { name: 'UTC · United Titan Championship', shortName: 'UTC', tier: 'elite', baseRating: 80, objective: 'Entrer dans le Top 15, atteindre la place #1 et confirmer par trois victoires récentes' },
+    { name: 'GFL · Global Fighters League', shortName: 'GFL', tier: 'elite', baseRating: 77, objective: 'Remporter quatre combats GFL pour attirer l’UTC' },
+    { name: 'UTC · United Titan Championship', shortName: 'UTC', tier: 'elite', baseRating: 84, objective: 'Entrer dans le Top 15, atteindre la place #1 et gagner deux des trois derniers combats' },
     { name: 'UTC · Combat pour le titre', shortName: 'Title shot UTC', tier: 'elite', baseRating: 86, objective: 'Saisir une opportunité rare et devenir champion de la catégorie' },
     { name: 'Champion UTC', shortName: 'Champion UTC', tier: 'champion', baseRating: 88, objective: 'Défendre la ceinture UTC' },
   ]
@@ -722,10 +732,11 @@ function projectCampChoice(
   coachTier: number,
   reactionModifier: number,
   age: number,
+  canCauseInjury: boolean,
 ) {
   const readinessDelta = getCampReadinessGain(choice, cadence, months, category) * careerIdentity.readinessGrowth + Math.max(0, coachTier) * 2 + reactionModifier * 2
   const nextReadiness = clamp(readiness + readinessDelta)
-  const intensePreparation = category !== 'Récupération' && readinessDelta >= 15
+  const intensePreparation = canCauseInjury && readinessDelta >= 15
   const nextCampLoad = category === 'Récupération'
     ? Math.max(0, campLoad - (choice.fatigue <= -20 ? 2 : 1))
     : intensePreparation
@@ -741,7 +752,7 @@ function projectCampChoice(
     campLoad: nextCampLoad,
     intensePreparation,
     extraFatigue: preparationFatigue + accumulatedLoadFatigue,
-    injuryRisk: getCampInjuryRisk(category, nextFatigue, nextCampLoad, age),
+    injuryRisk: canCauseInjury ? getCampInjuryRisk('Entraînement', nextFatigue, nextCampLoad, age) : 0,
   }
 }
 
@@ -830,31 +841,36 @@ function isRankedLeagueTitleFight(
   overall = 0,
   currentMonth = 0,
   gflTitleShotBlockedUntil = 0,
+  hasEliteSpecialty = false,
 ) {
   const league = getRankedLeague(stageIndex)
   if (!league) return false
   if (league === 'utc') return stageIndex >= 7 || activeLeagueTitle === 'utc'
   if (league === 'gfl') return activeLeagueTitle === 'gfl'
-    || isGflTitleShotEligible(playerRank, gflRecentResults, professionalWinRate, overall, currentMonth, gflTitleShotBlockedUntil)
+    || isGflTitleShotEligible(playerRank, gflRecentResults, professionalWinRate, overall, currentMonth, gflTitleShotBlockedUntil, hasEliteSpecialty)
   return activeLeagueTitle === league || playerRank !== null && playerRank <= 2
 }
 
 function getRankedOpponentSelection(stageIndex: number, playerRank: number | null, seed: number, isChampion = false, isTitleFight = false, entryMatchmakingRank: number | null = null): RankedOpponentSelection | null {
   if (stageIndex < 4) return null
   const names = stageIndex === 4 ? privateRankingNames : stageIndex === 5 ? gflRankingNames : utcRankingNames
-  if (entryMatchmakingRank !== null) {
-    const rank = clamp(Math.round(entryMatchmakingRank), 1, 15)
+  const displayedPlayerRank = getLeagueStandingRank(playerRank, isChampion)
+  const selectAvailableRank = (preferredRank: number) => {
+    const rank = getAvailableOpponentRank(preferredRank, displayedPlayerRank, names.length)
     return { name: names[rank - 1], rank }
   }
+  if (entryMatchmakingRank !== null) {
+    return selectAvailableRank(entryMatchmakingRank)
+  }
   if (!playerRank) return null
-  const rank = isTitleFight && !isChampion
+  const preferredRank = isTitleFight && !isChampion
     ? 1
     : isChampion
       ? 2 + seededIndex(seed, 41, 4)
       : playerRank === 1
         ? 2
     : Math.max(1, playerRank - 1 - seededIndex(seed, 37, Math.min(3, playerRank - 1)))
-  return { name: names[rank - 1], rank }
+  return selectAvailableRank(preferredRank)
 }
 
 function getOpponentRecord(stageIndex: number, totalFights: number, opponentRank: number | null, seed: number) {
@@ -1023,7 +1039,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
         activeLeagueTitle,
         gflReentryBlockedUntil: parsed.gflReentryBlockedUntil ?? 0,
         utcReentryBlockedUntil: parsed.utcReentryBlockedUntil ?? 0,
-        fighterPotential: parsed.fighterPotential ?? clamp(getOverall(initialTraits) + 10 + Math.random() * 25, 64, 95),
+        fighterPotential: parsed.fighterPotential ?? clamp(getOverall(initialTraits) + 12 + Math.random() * 18, 66, 95),
         developmentRate: parsed.developmentRate ?? (.55 + Math.random() * .6),
         legendaryMomentum: parsed.legendaryMomentum ?? 0,
         recentResults: parsed.recentResults ?? [],
@@ -1053,6 +1069,8 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
           : null,
         utcApproachDeclinedCycle: parsed.utcApproachDeclinedCycle ?? null,
         utcApproachCooldownUntil: parsed.utcApproachCooldownUntil ?? 0,
+        utcRecruitmentAttempts: parsed.utcRecruitmentAttempts ?? 0,
+        lastUtcDossierRejectionMonth: parsed.lastUtcDossierRejectionMonth ?? -999,
         utcWins: parsed.utcWins ?? Math.max(0, (parsed.record?.proWins ?? 0) - 16),
         majorLeagueWins: parsed.majorLeagueWins ?? Math.max(0, parsed.utcWins ?? 0) + (parsed.activeContract?.league === 'gfl' ? parsed.activeContract.wins : 0),
         fighterNickname: parsed.fighterNickname ?? null,
@@ -1064,6 +1082,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
           parsed.hostCountryId && parsed.hostCountryId !== originCountryId ? 1 : 0,
           (parsed.personalMilestones ?? []).filter((milestone) => milestone.startsWith('Expatriation') || milestone.startsWith('Nouvelle vie') || milestone.startsWith('Base UTC')).length,
         ),
+        relocationCooldownUntil: parsed.relocationCooldownUntil ?? 0,
         investmentVentures: parsed.investmentVentures ?? [],
         investmentOutcomes: parsed.investmentOutcomes ?? [],
         regionalRebuildFailures: parsed.regionalRebuildFailures ?? 0,
@@ -1132,7 +1151,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     activeLeagueTitle: null,
     gflReentryBlockedUntil: 0,
     utcReentryBlockedUntil: 0,
-    fighterPotential: clamp(getOverall(initialTraits) + 10 + Math.random() * 25, 64, 95),
+    fighterPotential: clamp(getOverall(initialTraits) + 12 + Math.random() * 18, 66, 95),
     developmentRate: .55 + Math.random() * .6,
     legendaryMomentum: 0,
     recentResults: [],
@@ -1142,6 +1161,8 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     contractMarket: null,
     utcApproachDeclinedCycle: null,
     utcApproachCooldownUntil: 0,
+    utcRecruitmentAttempts: 0,
+    lastUtcDossierRejectionMonth: -999,
     utcWins: 0,
     majorLeagueWins: 0,
     fighterNickname: null,
@@ -1150,6 +1171,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     countryEventSeen: false,
     relocationOffersSeen: 0,
     relocationCount: 0,
+    relocationCooldownUntil: 0,
     investmentVentures: [],
     investmentOutcomes: [],
     regionalRebuildFailures: 0,
@@ -1355,7 +1377,7 @@ function getLifestyleQuestion(tier: number, stageIndex: number): CampQuestion {
       choices: [
         { id: 'life-supercar', title: 'S’offrir une voiture de prestige', detail: `Dépenser ${formatMoney(price(7_000))} pour afficher publiquement sa réussite.`, effects: { notoriety: 4, popularity: 2, confidence: 2 }, fatigue: 3, readiness: 4, money: -price(7_000), asset: 'Voiture de prestige', lifestyle: 1, reaction: 'luxury' },
         { id: 'life-property', title: 'Renforcer son patrimoine immobilier', detail: `Investir ${formatMoney(price(6_000))} plutôt que tout consommer.`, effects: { discipline: 2, composure: 1 }, fatigue: 0, readiness: 6, money: -price(6_000), investment: price(6_000), asset: 'Patrimoine immobilier', lifestyle: 1, reaction: 'professionalism' },
-        { id: 'life-entourage', title: 'Financer une équipe personnelle complète', detail: `Dépenser ${formatMoney(price(3_500))} pour un chef, un assistant et une meilleure récupération.`, effects: { athleticism: 1, resilience: 1 }, fatigue: -16, readiness: 12, money: -price(3_500), asset: 'Équipe personnelle', lifestyle: 1, reaction: 'ambition' },
+        { id: 'life-entourage', title: 'Financer une équipe personnelle complète', detail: `Dépenser ${formatMoney(price(3_500))} pour un chef, un assistant et une meilleure récupération.`, effects: { resilience: 2, composure: 1 }, fatigue: -16, readiness: 12, money: -price(3_500), asset: 'Équipe personnelle', lifestyle: 1, reaction: 'ambition' },
       ],
     }
   }
@@ -1367,7 +1389,7 @@ function getLifestyleQuestion(tier: number, stageIndex: number): CampQuestion {
       choices: [
         { id: 'life-apartment', title: 'Améliorer son cadre de vie', detail: `Dépenser ${formatMoney(price(1_200))} pour un logement plus calme et mieux récupérer.`, effects: { composure: 2, confidence: 1 }, fatigue: -10, readiness: 8, money: -price(1_200), asset: 'Appartement confortable', lifestyle: 1, reaction: 'professionalism' },
         { id: 'life-gala', title: 'Accepter les galas et les invitations VIP', detail: 'Profiter de la célébrité montante et rencontrer les sponsors.', effects: { notoriety: 4, popularity: 3, discipline: -1 }, fatigue: 10, readiness: 3, lifestyle: 1, reaction: 'showmanship' },
-        { id: 'life-pro-team', title: 'Réinvestir dans une équipe professionnelle', detail: `Consacrer ${formatMoney(price(900))} aux coachs, aux analyses et aux soins.`, effects: { fightIq: 1, discipline: 2 }, fatigue: -8, readiness: 12, money: -price(900), asset: 'Staff professionnel', lifestyle: 1, reaction: 'ambition' },
+        { id: 'life-pro-team', title: 'Réinvestir dans une équipe professionnelle', detail: `Consacrer ${formatMoney(price(900))} aux coachs, aux analyses et aux soins.`, effects: { confidence: 1, discipline: 2 }, fatigue: -8, readiness: 12, money: -price(900), asset: 'Staff professionnel', lifestyle: 1, reaction: 'ambition' },
       ],
     }
   }
@@ -1377,7 +1399,7 @@ function getLifestyleQuestion(tier: number, stageIndex: number): CampQuestion {
     prompt: 'Le combattant vit encore modestement. Ses revenus peuvent améliorer son quotidien, aider ses proches ou financer entièrement sa progression en MMA.',
     choices: [
       { id: 'life-family', title: 'Aider financièrement les proches', detail: `Donner ${formatMoney(price(180))} et conserver les pieds sur terre.`, effects: { resilience: 2, composure: 1, popularity: 1 }, fatigue: -3, readiness: 5, money: -price(180), reaction: 'loyalty' },
-      { id: 'life-gym', title: 'Tout remettre dans le prochain camp', detail: `Dépenser ${formatMoney(price(220))} pour progresser plus vite.`, effects: { technique: 1, discipline: 1 }, fatigue: 4, readiness: 12, money: -price(220), asset: 'Camp renforcé', reaction: 'ambition' },
+      { id: 'life-gym', title: 'Tout remettre dans le prochain camp', detail: `Dépenser ${formatMoney(price(220))} pour progresser plus vite.`, effects: { confidence: 1, discipline: 2 }, fatigue: 4, readiness: 12, money: -price(220), asset: 'Camp renforcé', reaction: 'ambition' },
       { id: 'life-save', title: 'Épargner et continuer une vie normale', detail: 'Aucun symbole de réussite, mais aucune pression financière supplémentaire.', effects: { discipline: 1, composure: 1 }, fatigue: 0, readiness: 7, reaction: 'professionalism' },
     ],
   }
@@ -1842,6 +1864,13 @@ const mmaDomainLabels: Record<keyof ReturnType<typeof getDomains>, string> = {
   cardio: 'Cardio',
 }
 
+const fightPlanLabels: Record<FightPlan, string> = {
+  striking: 'striking',
+  takedown: 'lutte',
+  ground: 'sol',
+  counter: 'contre',
+}
+
 function getPrivateWins(record: RecordBook) {
   return Math.max(0, record.proWins - 3)
 }
@@ -2034,8 +2063,8 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
         title: 'Réunion de crise avec le staff',
         prompt: 'Le plan de combat a échoué et les adjoints ne partagent pas le même diagnostic. Quelle direction imposez-vous avant de repartir au travail ?',
         choices: [
-          { id: 'defeat-staff-review', title: 'Tout analyser avec le staff', detail: 'Accepter les critiques, préserver la cohésion et reconstruire sur des faits.', effects: { fightIq: 2, composure: 2, confidence: -1 }, fatigue: 1, readiness: 11, reaction: 'professionalism' },
-          { id: 'defeat-staff-shakeup', title: 'Changer un membre du coin', detail: `Investir ${formatMoney(financial.standardCost)} dans un nouveau regard, avec une période d’adaptation.`, effects: { technique: 1, confidence: 1, popularity: -2 }, fatigue: 7, readiness: 6, money: -financial.standardCost, reaction: 'ambition' },
+          { id: 'defeat-staff-review', title: 'Tout analyser avec le staff', detail: 'Accepter les critiques, préserver la cohésion et reconstruire sur des faits.', effects: { resilience: 2, composure: 2, confidence: -1 }, fatigue: 1, readiness: 11, reaction: 'professionalism' },
+          { id: 'defeat-staff-shakeup', title: 'Changer un membre du coin', detail: `Investir ${formatMoney(financial.standardCost)} dans un nouveau regard, avec une période d’adaptation.`, effects: { discipline: 1, confidence: 1, popularity: -2 }, fatigue: 7, readiness: 6, money: -financial.standardCost, reaction: 'ambition' },
           { id: 'defeat-staff-alone', title: 'Préparer la suite seul', detail: 'Reprendre le contrôle, mais se couper des signaux que le staff essaie de transmettre.', effects: { confidence: 2, discipline: -1, fightIq: -1 }, fatigue: 9, readiness: 5, reaction: 'risk' },
         ],
       }
@@ -2070,7 +2099,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
       prompt: 'Le classement recule, les critiques arrivent et l’équipe attend une réaction. Comment votre combattant répond-il à ce moment de doute ?',
       choices: [
         { id: 'defeat-rematch', title: 'Exiger une revanche immédiate', detail: 'Imposer le même adversaire au prochain combat, mais brusquer le staff et sacrifier une partie de la récupération.', effects: { confidence: 2, notoriety: 2, composure: -1 }, fatigue: 14, readiness: 7, reaction: 'trash-talk' },
-        { id: 'defeat-rebuild', title: 'Reconstruire loin des caméras', detail: 'Accepter la chute au classement et corriger méthodiquement les erreurs.', effects: { fightIq: 2, composure: 2, popularity: -2 }, fatigue: 2, readiness: 12, reaction: 'professionalism' },
+        { id: 'defeat-rebuild', title: 'Reconstruire loin des caméras', detail: 'Accepter la chute au classement et corriger méthodiquement les erreurs.', effects: { resilience: 2, composure: 2, popularity: -2 }, fatigue: 2, readiness: 12, reaction: 'professionalism' },
         { id: 'defeat-blame', title: 'Accuser le camp et l’arbitrage', detail: 'Détourner la pression sportive, au risque de fracturer l’équipe.', effects: { notoriety: 4, confidence: 1, discipline: -2 }, fatigue: 4, readiness: 4, reaction: 'trash-talk' },
       ],
     }
@@ -2084,7 +2113,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
       prompt: 'Votre progression attire aussi l’attention sur votre équipe. Il faut choisir entre stabilité, contrôle et expertise supplémentaire.',
       choices: [
         { id: 'team-raise', title: 'Revaloriser le coach', detail: `Dépenser ${formatMoney(financial.standardCost)} pour préserver la relation et la continuité du camp.`, effects: { discipline: 2, composure: 1 }, fatigue: -4, readiness: 10, money: -financial.standardCost, reaction: 'loyalty' },
-        { id: 'team-specialist', title: 'Ajouter un spécialiste pour ce camp', detail: `Investir ${formatMoney(financial.premiumCost)} dans une expertise temporaire, avec une période d’adaptation.`, effects: { technique: 1, fightIq: 2 }, fatigue: 8, readiness: 7, money: -financial.premiumCost, reaction: 'ambition' },
+        { id: 'team-specialist', title: 'Ajouter un spécialiste pour ce camp', detail: `Investir ${formatMoney(financial.premiumCost)} dans une expertise temporaire, avec une période d’adaptation.`, effects: { confidence: 1, discipline: 2 }, fatigue: 8, readiness: 7, money: -financial.premiumCost, reaction: 'ambition' },
         { id: 'team-selfmanage', title: 'Refuser la revalorisation pour ce camp', detail: 'Économiser, gagner en autonomie et assumer quelques semaines moins structurées.', effects: { confidence: 2, discipline: -2 }, fatigue: 12, readiness: 5, reaction: 'risk' },
       ],
     }
@@ -2108,7 +2137,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
       prompt: 'Répondre peut accroître la notoriété et la pression médiatique. Si vous acceptez explicitement le défi et qu’aucun combat n’est déjà signé, la ligue en fera votre prochaine opposition.',
       choices: [
         { id: 'rival-escalate', title: 'Transformer l’échange en guerre personnelle', detail: 'Créer une forte attente publique et accepter officiellement ce rival comme prochaine opposition.', effects: { notoriety: 5, confidence: 2, composure: -1 }, fatigue: 7, readiness: 4, buzz: 8, rankedCallout: true, reaction: 'trash-talk' },
-        { id: 'rival-technical', title: 'Répondre par une analyse technique', detail: 'Montrer son intelligence sans promettre un spectacle incontrôlable.', effects: { fightIq: 1, notoriety: 2, composure: 1 }, fatigue: 1, readiness: 8, reaction: 'professionalism' },
+        { id: 'rival-technical', title: 'Répondre par une analyse technique', detail: 'Montrer son intelligence sans promettre un spectacle incontrôlable.', effects: { notoriety: 2, composure: 2, discipline: 1 }, fatigue: 1, readiness: 8, reaction: 'professionalism' },
         { id: 'rival-silence', title: 'Ne rien répondre', detail: 'Préserver le plan du camp, mais laisser le rival contrôler le récit.', effects: { discipline: 2, popularity: -2 }, fatigue: 0, readiness: 11 },
       ],
     }
@@ -2121,7 +2150,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
       prompt: 'Les revenus progressent, mais l’équipe qui gère la carrière devient plus coûteuse et exerce davantage d’influence.',
       choices: [
         { id: 'manager-premium', title: 'Accepter un accompagnement renforcé', detail: `Payer ${formatMoney(financial.standardCost)} pour déléguer les médias et les déplacements pendant ce camp.`, effects: { composure: 1, popularity: 2 }, fatigue: -5, readiness: 8, money: -financial.standardCost, reaction: 'ambition' },
-        { id: 'manager-negotiate', title: 'Négocier un compromis', detail: `Verser ${formatMoney(financial.routineCost)} sans abandonner le contrôle de la carrière.`, effects: { fightIq: 1, discipline: 1 }, fatigue: 2, readiness: 7, money: -financial.routineCost, reaction: 'professionalism' },
+        { id: 'manager-negotiate', title: 'Négocier un compromis', detail: `Verser ${formatMoney(financial.routineCost)} sans abandonner le contrôle de la carrière.`, effects: { composure: 1, discipline: 1 }, fatigue: 2, readiness: 7, money: -financial.routineCost, reaction: 'professionalism' },
         { id: 'manager-dismiss', title: 'Gérer seul ce cycle de négociation', detail: 'Économiser immédiatement, mais assumer seul les obligations de ce camp.', effects: { confidence: 2, popularity: -2 }, fatigue: 11, readiness: 4, reaction: 'risk' },
       ],
     }
@@ -2143,19 +2172,19 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
   }
   if (variant === 8) {
     return {
-      category: 'Lifestyle',
+      category: 'Entraînement',
       title: 'Un partenaire historique quitte momentanément la salle',
       prompt: 'Son absence change les repères du camp. Il faut choisir entre fidélité, nouvel apport technique et stabilité du groupe.',
       choices: [
         { id: 'partner-follow', title: 'Le rejoindre pour quelques séances', detail: `Financer ${formatMoney(financial.routineCost)} de déplacements et conserver vos automatismes.`, effects: { confidence: 1, technique: 1 }, fatigue: 6, readiness: 8, money: -financial.routineCost, reaction: 'loyalty' },
         { id: 'partner-replace', title: 'Inviter un profil totalement différent', detail: `Payer ${formatMoney(financial.standardCost)} pour élargir le camp et accepter une opposition inconfortable.`, effects: { fightIq: 2, composure: 1 }, fatigue: 11, readiness: 9, money: -financial.standardCost, reaction: 'ambition' },
-        { id: 'partner-group', title: 'Faire confiance au groupe actuel', detail: 'Préserver la cohésion et économiser, avec moins de variété technique.', effects: { discipline: 1, popularity: 1 }, fatigue: 3, readiness: 7, reaction: 'professionalism' },
+        { id: 'partner-group', title: 'Faire confiance au groupe actuel', detail: 'Préserver la cohésion et économiser, avec moins de variété technique.', effects: { discipline: 1, confidence: 1 }, fatigue: 3, readiness: 7, reaction: 'professionalism' },
       ],
     }
   }
   if (variant === 9) {
     return {
-      category: 'Finance',
+      category: 'Entraînement',
       title: 'Un camp extérieur devient accessible',
       prompt: 'Une salle étrangère propose deux semaines de travail. Le bénéfice sportif est réel, mais le voyage pèse sur le budget et la récupération.',
       choices: [
@@ -2179,6 +2208,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
 
 interface CareerNarrativeContext extends FinancialContext {
   age: number
+  currentMonth: number
   currentCountryId: string
   currentRank: number | null
   coachTier: number
@@ -2193,6 +2223,7 @@ interface CareerNarrativeContext extends FinancialContext {
   fightCampPreparation: FightCampPreparation
   relocationOffersSeen: number
   relocationCount: number
+  relocationCooldownUntil: number
   investmentVentures: InvestmentVenture[]
   firstTitleMonth: number | null
   utcTitleMonth: number | null
@@ -2206,6 +2237,97 @@ interface CareerNarrativeContext extends FinancialContext {
   isUtcChampion: boolean
 }
 
+function combineTraitEffects(...gains: Array<[TraitKey, number]>): Partial<TraitScores> {
+  return gains.reduce<Partial<TraitScores>>((effects, [trait, gain]) => {
+    effects[trait] = (effects[trait] ?? 0) + gain
+    return effects
+  }, {})
+}
+
+function getAffordableNemesisCampCost(target: number, cash: number, cashShare: number) {
+  const cashCap = Math.floor(Math.max(0, cash) * cashShare / 10) * 10
+  return cashCap < 50 ? 0 : Math.min(target, cashCap)
+}
+
+function getNemesisCampQuestion(
+  history: FightHistoryEntry[],
+  lastDefeatOpponent: OpponentProfile | null | undefined,
+  traits: TraitScores,
+  stageIndex: number,
+  context: CareerNarrativeContext,
+): CampQuestion | null {
+  const nemesis = getConsecutiveNemesisLosses(history)
+  if (!nemesis || !lastDefeatOpponent || context.eventHistory.includes(nemesis.eventKey)) return null
+  if (lastDefeatOpponent.name.localeCompare(nemesis.opponentName, 'fr', { sensitivity: 'base' }) !== 0) return null
+
+  const counter = getNemesisCounterProfile(lastDefeatOpponent.archetype)
+  const weakestTrait = getWeakestSportingTrait(traits)
+  const weaknessCamp = getWeaknessCampProfile(weakestTrait)
+  const financial = getFinancialBenchmarks(stageIndex, context)
+  const counterCost = getAffordableNemesisCampCost(financial.premiumCost, context.cash, .34)
+  const weaknessCost = getAffordableNemesisCampCost(financial.standardCost, context.cash, .2)
+  const strikingAlternative = counter.plan !== 'striking'
+  const alternative = strikingAlternative
+    ? { plan: 'striking' as const, destination: 'Phuket, Thaïlande', label: 'Muay-thaï intensif, volume et puissance debout', primary: 'technique' as TraitKey, secondary: 'athleticism' as TraitKey }
+    : { plan: 'ground' as const, destination: 'Makhatchkala, Daghestan', label: 'Lutte en chaîne, pression et contrôle au sol', primary: 'wrestling' as TraitKey, secondary: 'grappling' as TraitKey }
+  const alternativeCost = getAffordableNemesisCampCost(Math.round(financial.premiumCost * .85), context.cash, .3)
+  const rematch = { opponent: lastDefeatOpponent, opponentRating: nemesis.opponentRating }
+  const makePreparation = (plan: FightPlan, scoreBonus: number, finishChanceBonus: number, label: string, destination: string): NemesisPreparation => ({
+    opponentName: nemesis.opponentName,
+    plan,
+    scoreBonus,
+    finishChanceBonus,
+    label,
+    destination,
+  })
+  const priceLabel = (cost: number) => cost > 0 ? `${formatMoney(cost)} · ` : 'pris en charge par le club · '
+
+  return {
+    eventId: nemesis.eventKey,
+    category: 'Entraînement',
+    title: `Deux défaites contre ${nemesis.opponentName} : le camp de la dernière chance`,
+    prompt: `${nemesis.opponentName}, profil ${lastDefeatOpponent.archetype.toLowerCase()}, vient de vous battre deux fois de suite. Le staff a isolé votre faiblesse principale et la zone où cet adversaire peut être cassé. Choisissez une préparation ciblée : la revanche sera votre prochain combat et le bonus tactique ne fonctionnera pleinement que contre lui, avec le plan annoncé.`,
+    choices: [
+      {
+        id: 'nemesis-counter-camp',
+        title: `${counter.destination} · exploiter sa faille`,
+        detail: `${priceLabel(counterCost)}${counter.label}. Travaille aussi votre faiblesse actuelle. Prochaine revanche : +4 au plan ${fightPlanLabels[counter.plan]} et +6 points de chance de finition.`,
+        effects: combineTraitEffects([counter.primary, 4], [counter.secondary, 3], [weakestTrait, 2], ['fightIq', 1]),
+        fatigue: 20,
+        readiness: 22,
+        money: -counterCost,
+        reaction: 'ambition',
+        nemesisPreparation: makePreparation(counter.plan, 4, .06, counter.label, counter.destination),
+        nemesisRematch: rematch,
+      },
+      {
+        id: 'nemesis-weakness-camp',
+        title: `${weaknessCamp.destination} · réparer votre point faible`,
+        detail: `${priceLabel(weaknessCost)}${weaknessCamp.label}. Votre secteur le plus faible reçoit le gros du travail, avec un relais sur la faille adverse. Prochaine revanche : +3 au plan ${fightPlanLabels[weaknessCamp.plan]} et +5 points de chance de finition.`,
+        effects: combineTraitEffects([weakestTrait, 5], [weaknessCamp.secondary, 3], [counter.primary, 2]),
+        fatigue: 17,
+        readiness: 20,
+        money: -weaknessCost,
+        reaction: 'professionalism',
+        nemesisPreparation: makePreparation(weaknessCamp.plan, 3, .05, weaknessCamp.label, weaknessCamp.destination),
+        nemesisRematch: rematch,
+      },
+      {
+        id: 'nemesis-power-camp',
+        title: `${alternative.destination} · construire une nouvelle arme`,
+        detail: `${priceLabel(alternativeCost)}${alternative.label}. Le camp renforce également votre point faible pour éviter un profil à une seule dimension. Prochaine revanche : +4 au plan ${fightPlanLabels[alternative.plan]} et +6 points de chance de finition.`,
+        effects: combineTraitEffects([alternative.primary, 4], [alternative.secondary, 3], [weakestTrait, 2]),
+        fatigue: 22,
+        readiness: 23,
+        money: -alternativeCost,
+        reaction: 'risk',
+        nemesisPreparation: makePreparation(alternative.plan, 4, .06, alternative.label, alternative.destination),
+        nemesisRematch: rematch,
+      },
+    ],
+  }
+}
+
 function getChampionCompanionQuestion(): CampQuestion {
   return {
     eventId: 'champion-companion-night',
@@ -2213,7 +2335,7 @@ function getChampionCompanionQuestion(): CampQuestion {
     title: 'Un homme regarde votre compagne avec insistance en soirée…',
     prompt: 'Depuis votre premier titre, chaque sortie attire les regards. Un homme ne quitte pas votre compagne des yeux. Elle n’a rien demandé et reste parfaitement libre : la décision concerne seulement votre propre réaction.',
     choices: [
-      { id: 'companion-keep-calm', title: 'Prendre sur vous', detail: 'Elle est belle, les regards existent et cela ne justifie aucune confrontation. Vous gardez votre calme et profitez de la soirée.', effects: { fightIq: 2, composure: 2, notoriety: -1, popularity: -1 }, fatigue: -3, readiness: 8, reaction: 'professionalism' },
+      { id: 'companion-keep-calm', title: 'Prendre sur vous', detail: 'Elle est belle, les regards existent et cela ne justifie aucune confrontation. Vous gardez votre calme et profitez de la soirée.', effects: { discipline: 2, composure: 2, notoriety: -1, popularity: -1 }, fatigue: -3, readiness: 8, reaction: 'professionalism' },
       { id: 'companion-confront', title: 'Aller le voir et le provoquer', detail: 'Vous cherchez l’explication devant toute la soirée. La tension va déboucher immédiatement sur une altercation jouée en trois rounds fictifs.', effects: { confidence: 2, notoriety: 4, discipline: -3 }, fatigue: 10, readiness: 2, reaction: 'trash-talk', narrativeAction: 'nightclub-fight' },
       { id: 'companion-show', title: 'Continuer à attirer toute l’attention', detail: 'Vous êtes trop occupé à faire le spectacle pour accorder la moindre attention à la situation.', effects: { notoriety: 3, popularity: 2, fightIq: -2, composure: -1 }, fatigue: 7, readiness: 4, reaction: 'showmanship', forcePersonalityBadge: 'Showman' },
     ],
@@ -2228,7 +2350,7 @@ function getUnderworldFinanceQuestion(context: CareerNarrativeContext): CampQues
     title: 'Un cercle d’affaires local veut « faciliter » votre expansion',
     prompt: 'Un intermédiaire très courtois propose du capital, des services de sécurité et des introductions sans jamais préciser l’origine des fonds. Le contrat contient des sociétés écrans et des clauses étonnamment vagues.',
     choices: [
-      { id: 'underworld-refuse', title: 'Transmettre le dossier à votre avocat et refuser', detail: 'Vous renoncez à l’argent facile, protégez votre réputation et gardez une comptabilité irréprochable.', effects: { fightIq: 2, discipline: 2, notoriety: 1 }, fatigue: 1, readiness: 8, reaction: 'professionalism' },
+      { id: 'underworld-refuse', title: 'Transmettre le dossier à votre avocat et refuser', detail: 'Vous renoncez à l’argent facile, protégez votre réputation et gardez une comptabilité irréprochable.', effects: { composure: 2, discipline: 2, notoriety: 1 }, fatigue: 1, readiness: 8, reaction: 'professionalism' },
       { id: 'underworld-sign', title: `Accepter leur avance de ${formatMoney(advance)}`, detail: 'La trésorerie augmente immédiatement, mais les conditions réelles apparaîtront plus tard et pourraient coûter bien davantage.', effects: { confidence: 2, discipline: -3 }, fatigue: 4, readiness: 5, money: advance, reaction: 'risk', narrativeAction: 'underworld-deal' },
       { id: 'underworld-distance', title: 'Décliner sans faire de bruit', detail: 'Vous ne signez rien, mais refusez aussi d’alerter qui que ce soit afin de préserver vos relations locales.', effects: { composure: 1, popularity: -1 }, fatigue: 0, readiness: 7, reaction: 'loyalty' },
     ],
@@ -2287,7 +2409,7 @@ function getLongTermInvestmentQuestion(stageIndex: number, decisionIndex: number
     title: venture.title,
     prompt: `Une opportunité à risque ${venture.risk} se présente. Le capital restera immobilisé ${venture.durationMonths} mois, puis le résultat économique sera révélé : bénéfice réel ou perte réelle.`,
     choices: [
-      { id: `venture-full-${venture.key}-${decisionIndex}`, title: `Investir ${formatMoney(budget)}`, detail: `${Math.round(venture.successChance * 100)} % de réussite estimée · valeur en cas de succès : environ ${formatMoney(budget * venture.successMultiplier)} · en cas d’échec : environ ${formatMoney(budget * venture.failureMultiplier)}.`, effects: { confidence: 2, fightIq: 1 }, fatigue: 3, readiness: 5, money: -budget, investment: budget, investmentVenture: venture, asset: venture.title, reaction: 'risk' },
+      { id: `venture-full-${venture.key}-${decisionIndex}`, title: `Investir ${formatMoney(budget)}`, detail: `${Math.round(venture.successChance * 100)} % de réussite estimée · valeur en cas de succès : environ ${formatMoney(budget * venture.successMultiplier)} · en cas d’échec : environ ${formatMoney(budget * venture.failureMultiplier)}.`, effects: { confidence: 2, composure: 1 }, fatigue: 3, readiness: 5, money: -budget, investment: budget, investmentVenture: venture, asset: venture.title, reaction: 'risk' },
       { id: `venture-minority-${venture.key}-${decisionIndex}`, title: `Prendre une part minoritaire à ${formatMoney(minorityBudget)}`, detail: `${Math.round(saferVenture.successChance * 100)} % de réussite estimée, avec gains et pertes amortis.`, effects: { discipline: 2, composure: 1 }, fatigue: 1, readiness: 6, money: -minorityBudget, investment: minorityBudget, investmentVenture: saferVenture, asset: saferVenture.title, reaction: 'professionalism' },
       { id: `venture-decline-${venture.key}-${decisionIndex}`, title: 'Garder le capital disponible', detail: 'Aucun rendement possible, mais aucune perte et toute la trésorerie reste disponible pour le prochain camp.', effects: { composure: 2, discipline: 1 }, fatigue: -2, readiness: 8, reaction: 'professionalism' },
     ],
@@ -2310,7 +2432,7 @@ function getAdaptiveFinanceQuestion(stageIndex: number, decisionIndex: number, c
       title: 'Le patrimoine grandit plus vite que sa protection',
       prompt: 'Deux projets immobilisent déjà du capital. Le conseiller déconseille un troisième pari et demande de choisir entre sécurisation, liquidité et revenu commercial ponctuel.',
       choices: [
-        { id: `finance-protect-${decisionIndex}`, title: 'Sécuriser les contrats et les actifs', detail: `Consacrer ${formatMoney(protectionCost)} à un avocat fiscaliste, des assurances et un audit des clauses.`, effects: { fightIq: 1, discipline: 2 }, fatigue: 1, readiness: 6, money: -protectionCost, reaction: 'professionalism' },
+        { id: `finance-protect-${decisionIndex}`, title: 'Sécuriser les contrats et les actifs', detail: `Consacrer ${formatMoney(protectionCost)} à un avocat fiscaliste, des assurances et un audit des clauses.`, effects: { composure: 1, discipline: 2 }, fatigue: 1, readiness: 6, money: -protectionCost, reaction: 'professionalism' },
         { id: `finance-liquid-${decisionIndex}`, title: 'Conserver une réserve totalement liquide', detail: 'Ne rien immobiliser de plus afin de pouvoir financer une blessure, un camp premium ou une négociation difficile.', effects: { composure: 2, discipline: 1 }, fatigue: -2, readiness: 8, reaction: 'professionalism' },
         { id: `finance-audit-sponsor-${decisionIndex}`, title: 'Accepter une opération commerciale courte', detail: `Encaisser ${formatMoney(auditIncome)} pour une journée de promotion, au prix d’une récupération écourtée.`, effects: { notoriety: 1, popularity: 2 }, fatigue: 8, readiness: 3, money: auditIncome, sponsorship: auditIncome, reaction: 'showmanship' },
       ],
@@ -2327,7 +2449,7 @@ function getAdaptiveFinanceQuestion(stageIndex: number, decisionIndex: number, c
       prompt: `La trésorerie disponible atteint ${formatMoney(context.cash)}. Le montant investi doit rester cohérent avec les revenus déjà encaissés et les besoins du prochain camp.`,
       choices: [
         { id: `adaptive-invest-safe-${decisionIndex}`, title: `Construire : ${safeAsset}`, detail: `Placer ${formatMoney(safeBudget)} dans un actif prudent et liquide.`, effects: { discipline: 2, composure: 1 }, fatigue: 0, readiness: 5, money: -safeBudget, investment: safeBudget, asset: safeAsset, reaction: 'professionalism' },
-        { id: `adaptive-invest-bold-${decisionIndex}`, title: `Entreprendre : ${ambitiousAsset}`, detail: `Engager ${formatMoney(ambitiousBudget)} dans un projet plus visible, mais plus exigeant.`, effects: { notoriety: tier + 1, popularity: 2, fightIq: 1 }, fatigue: 9, readiness: 3, money: -ambitiousBudget, investment: ambitiousBudget, asset: ambitiousAsset, reaction: 'risk' },
+        { id: `adaptive-invest-bold-${decisionIndex}`, title: `Entreprendre : ${ambitiousAsset}`, detail: `Engager ${formatMoney(ambitiousBudget)} dans un projet plus visible, mais plus exigeant.`, effects: { notoriety: tier + 1, popularity: 2, confidence: 1 }, fatigue: 9, readiness: 3, money: -ambitiousBudget, investment: ambitiousBudget, asset: ambitiousAsset, reaction: 'risk' },
         { id: `adaptive-invest-cash-${decisionIndex}`, title: 'Conserver une réserve de combat', detail: 'Garder la trésorerie disponible pour les soins, les voyages et une future négociation.', effects: { composure: 2, discipline: 1, popularity: -1 }, fatigue: -2, readiness: 7, reaction: 'professionalism' },
       ],
     }
@@ -2357,7 +2479,7 @@ function getAdaptiveFinanceQuestion(stageIndex: number, decisionIndex: number, c
     prompt: 'Le partenariat peut apporter un revenu immédiat ou des parts dans le projet. Vous pouvez aussi le refuser pour protéger le camp.',
     choices: [
       { id: `business-cash-${decisionIndex}`, title: 'Prendre le cachet garanti', detail: `Encaisser ${formatMoney(partnershipIncome)} immédiatement contre plusieurs apparitions.`, effects: { notoriety: 2, popularity: 2 }, fatigue: 10, readiness: 3, money: partnershipIncome, sponsorship: partnershipIncome, reaction: 'showmanship' },
-      { id: `business-equity-${decisionIndex}`, title: 'Négocier des parts plutôt qu’un gros cachet', detail: `Recevoir ${formatMoney(Math.round(partnershipIncome * .35))} et placer la même valeur dans le projet.`, effects: { fightIq: 1, discipline: 2 }, fatigue: 6, readiness: 5, money: Math.round(partnershipIncome * .35), investment: Math.round(partnershipIncome * .35), asset: 'Participation dans une entreprise partenaire', reaction: 'ambition' },
+      { id: `business-equity-${decisionIndex}`, title: 'Négocier des parts plutôt qu’un gros cachet', detail: `Recevoir ${formatMoney(Math.round(partnershipIncome * .35))} et placer la même valeur dans le projet.`, effects: { composure: 1, discipline: 2 }, fatigue: 6, readiness: 5, money: Math.round(partnershipIncome * .35), investment: Math.round(partnershipIncome * .35), asset: 'Participation dans une entreprise partenaire', reaction: 'ambition' },
       { id: `business-refuse-${decisionIndex}`, title: 'Refuser et rester concentré sur le sport', detail: 'Renoncer à cette accélération financière pour préserver chaque semaine du camp.', effects: { discipline: 2, popularity: -1 }, fatigue: -2, readiness: 11, reaction: 'professionalism' },
     ],
   }
@@ -2379,7 +2501,7 @@ function getAdaptiveLifestyleQuestion(stageIndex: number, decisionIndex: number,
       prompt: 'De nouvelles personnes veulent profiter de l’ascension. Le combattant doit choisir celles qui peuvent réellement entrer dans son quotidien.',
       choices: [
         { id: `entourage-family-${decisionIndex}`, title: 'Donner une place officielle à un proche fiable', detail: `Prévoir ${formatMoney(personalCost)} pour l’intégrer aux déplacements sans perdre le contrôle du camp.`, effects: { composure: 2, resilience: 1 }, fatigue: -6, readiness: 7, money: -personalCost, personalMilestone: 'Un proche rejoint officiellement le projet', reaction: 'loyalty' },
-        { id: `entourage-professional-${decisionIndex}`, title: 'Professionnaliser totalement l’entourage', detail: `Dépenser ${formatMoney(personalCost * 2)} pour séparer famille, amis et responsabilités professionnelles.`, effects: { discipline: 2, fightIq: 1 }, fatigue: -9, readiness: 10, money: -personalCost * 2, personalMilestone: 'Entourage professionnalisé', reaction: 'professionalism' },
+        { id: `entourage-professional-${decisionIndex}`, title: 'Professionnaliser totalement l’entourage', detail: `Dépenser ${formatMoney(personalCost * 2)} pour séparer famille, amis et responsabilités professionnelles.`, effects: { discipline: 2, composure: 1 }, fatigue: -9, readiness: 10, money: -personalCost * 2, personalMilestone: 'Entourage professionnalisé', reaction: 'professionalism' },
         { id: `entourage-open-${decisionIndex}`, title: 'Laisser tout le monde profiter de l’ascension', detail: 'Créer une ambiance forte, mais accepter les distractions, les dépenses et les tensions futures.', effects: { popularity: 3, confidence: 2, discipline: -2 }, fatigue: 13, readiness: 3, reaction: 'showmanship' },
       ],
     }
@@ -2439,16 +2561,19 @@ function hasRecentEventFamily(eventHistory: string[], family: string, eventWindo
 function getUtcCareerBaseQuestion(decisionIndex: number, context: CareerNarrativeContext): CampQuestion {
   const financial = getFinancialBenchmarks(6, context)
 
-  if (context.currentCountryId !== 'usa' && shouldOfferCareerRelocation(context.relocationCount)) {
+  if (context.currentCountryId !== 'usa' && shouldOfferCareerRelocation(context.relocationCount, context.currentMonth, context.relocationCooldownUntil)) {
     const remainingRelocations = MAX_RELOCATIONS_PER_CAREER - context.relocationCount
-    const relocationCost = roundFinancialAmount(Math.max(financial.premiumCost, Math.min(context.cash * .18, context.currentPurse * .65)))
+    const relocationCost = roundFinancialAmount(Math.max(1_500, financial.premiumCost, context.currentPurse * .65) * getCareerRelocationCostMultiplier(context.relocationCount))
+    const relocationReserve = getCareerRelocationReserve(context.currentPurse, financial.standardCost)
+    const relocationMinimumCash = relocationCost + relocationReserve
+    const relocationAffordable = canAffordCareerRelocation(context.cash, relocationCost, relocationReserve)
     return {
       eventId: `utc-base-usa-offer-${Math.floor(decisionIndex / 8)}`,
       category: 'Événement spécial',
       title: 'Une structure américaine propose de devenir votre base UTC',
-      prompt: `Une expatriation reste disponible dans votre parcours (${remainingRelocations} changement${remainingRelocations > 1 ? 's' : ''} de pays possible${remainingRelocations > 1 ? 's' : ''}). Rejoindre durablement le marché américain rapproche le camp de la ligue, des médias et du Performance Center.`,
+      prompt: `Une expatriation reste disponible dans votre parcours (${remainingRelocations} changement${remainingRelocations > 1 ? 's' : ''} de pays possible${remainingRelocations > 1 ? 's' : ''}). Il faut financer le départ et conserver une réserve équivalente à deux camps (${formatMoney(relocationReserve)}).${relocationAffordable ? '' : ' Votre trésorerie ne couvre pas encore cette sécurité.'}`,
       choices: [
-        { id: `utc-base-miami-${decisionIndex}`, title: 'Installer définitivement le camp à Miami', detail: `Rejoindre Apex Forge MMA pour ${formatMoney(relocationCost)}. Seuls les changements de pays réellement acceptés comptent dans la limite de carrière.`, effects: { fightIq: 2, notoriety: 3, confidence: 1 }, fatigue: 9, readiness: 8, money: -relocationCost, teamName: 'Apex Forge MMA', teamFocus: 'complete', relocateCountryId: 'usa', relocateCity: 'Miami', personalMilestone: 'Base UTC installée à Miami', reaction: 'ambition' },
+        { id: `utc-base-miami-${decisionIndex}`, title: 'Installer définitivement le camp à Miami', detail: `Rejoindre Apex Forge MMA pour ${formatMoney(relocationCost)}, en gardant ${formatMoney(relocationReserve)} de sécurité.`, effects: { fightIq: 2, notoriety: 3, confidence: 1 }, fatigue: 9, readiness: 8, money: -relocationCost, minimumCash: relocationMinimumCash, teamName: 'Apex Forge MMA', teamFocus: 'complete', relocateCountryId: 'usa', relocateCity: 'Miami', personalMilestone: 'Base UTC installée à Miami', reaction: 'ambition' },
         { id: `utc-base-camp-${decisionIndex}`, title: 'Faire seulement un camp aux États-Unis', detail: `Dépenser ${formatMoney(Math.round(relocationCost * .45))} pour profiter du réseau américain sans abandonner la base actuelle.`, effects: { fightIq: 2, notoriety: 1 }, fatigue: 7, readiness: 10, money: -Math.round(relocationCost * .45), reaction: 'professionalism' },
         { id: `utc-base-stay-${decisionIndex}`, title: `Conserver ${context.teamName} comme base`, detail: 'Refuser ce déménagement et faire venir ponctuellement les spécialistes nécessaires. Une nouvelle expatriation pourra être proposée plus tard.', effects: { composure: 2, discipline: 1 }, fatigue: -2, readiness: 9, reaction: 'loyalty' },
       ],
@@ -2459,7 +2584,7 @@ function getUtcCareerBaseQuestion(decisionIndex: number, context: CareerNarrativ
   const specialistCost = roundFinancialAmount(Math.max(financial.standardCost, Math.min(context.cash * .08, context.currentPurse * .22)))
   if (cycle % 2 === 0) return {
     eventId: `utc-base-stability-${cycle}`,
-    category: 'Lifestyle',
+    category: 'Entraînement',
     title: 'Votre base d’entraînement doit maintenant résister au calendrier UTC',
     prompt: `Le combattant évolue désormais au plus haut niveau. Il ne s’agit plus de changer de pays, mais de rendre ${context.teamName} assez stable pour enchaîner les camps internationaux.`,
     choices: [
@@ -2537,8 +2662,8 @@ function getCoachingArcQuestion(decisionIndex: number, context: CareerNarrativeC
     title: 'Un jeune talent demande à apprendre à vos côtés',
     prompt: `À ${context.age} ans, votre expérience vaut autant que certains entraînements. ${protege} veut être accompagné pendant sa première saison amateur. Accepter prendra du temps sur votre propre carrière.`,
     choices: [
-      { id: 'coach-legacy-start', title: `Prendre ${protege} sous son aile`, detail: 'Commencer un véritable parcours de transmission, avec une charge mentale et du temps de salle supplémentaires.', effects: { fightIq: 2, popularity: 2, composure: 1 }, fatigue: 8, readiness: 3, coachingAction: 'start', protegeName: protege, personalMilestone: `Mentor de ${protege}`, reaction: 'loyalty' },
-      { id: 'coach-legacy-advice', title: 'Donner quelques conseils sans devenir coach', detail: 'Aider ponctuellement sans ouvrir un nouvel arc de carrière.', effects: { fightIq: 1, popularity: 1 }, fatigue: 2, readiness: 6, coachingAction: 'decline', reaction: 'professionalism' },
+      { id: 'coach-legacy-start', title: `Prendre ${protege} sous son aile`, detail: 'Commencer un véritable parcours de transmission, avec une charge mentale et du temps de salle supplémentaires.', effects: { discipline: 1, popularity: 2, composure: 1 }, fatigue: 8, readiness: 3, coachingAction: 'start', protegeName: protege, personalMilestone: `Mentor de ${protege}`, reaction: 'loyalty' },
+      { id: 'coach-legacy-advice', title: 'Donner quelques conseils sans devenir coach', detail: 'Aider ponctuellement sans ouvrir un nouvel arc de carrière.', effects: { composure: 1, popularity: 1 }, fatigue: 2, readiness: 6, coachingAction: 'decline', reaction: 'professionalism' },
       { id: 'coach-legacy-decline', title: 'Rester entièrement centré sur sa carrière', detail: 'Protéger les derniers camps et assumer de ne pas transmettre maintenant.', effects: { discipline: 2, popularity: -1 }, fatigue: -2, readiness: 10, coachingAction: 'decline', reaction: 'ambition' },
     ],
   }
@@ -2561,8 +2686,8 @@ function getCoachingArcQuestion(decisionIndex: number, context: CareerNarrativeC
     title: `${protege} vous veut dans son coin pour son premier combat`,
     prompt: 'La date tombe au milieu de votre propre camp. Être présent peut créer un lien fondateur, mais retire une journée clé à votre préparation.',
     choices: [
-      { id: 'coach-corner-go', title: 'Être dans son coin', detail: 'Assumer pleinement le rôle de coach et vivre le combat depuis l’autre côté de la cage.', effects: { fightIq: 2, composure: 2, popularity: 2 }, fatigue: 7, readiness: -2, coachingAction: 'corner', personalMilestone: `Premier combat dans le coin de ${protege}`, reaction: 'loyalty' },
-      { id: 'coach-corner-video', title: 'Préparer le plan puis déléguer le coin', detail: 'Rester impliqué sans sacrifier totalement votre camp.', effects: { fightIq: 1, discipline: 1 }, fatigue: 3, readiness: 6, coachingAction: 'corner', reaction: 'professionalism' },
+      { id: 'coach-corner-go', title: 'Être dans son coin', detail: 'Assumer pleinement le rôle de coach et vivre le combat depuis l’autre côté de la cage.', effects: { composure: 3, popularity: 2 }, fatigue: 7, readiness: -2, coachingAction: 'corner', personalMilestone: `Premier combat dans le coin de ${protege}`, reaction: 'loyalty' },
+      { id: 'coach-corner-video', title: 'Préparer le plan puis déléguer le coin', detail: 'Rester impliqué sans sacrifier totalement votre camp.', effects: { composure: 1, discipline: 1 }, fatigue: 3, readiness: 6, coachingAction: 'corner', reaction: 'professionalism' },
       { id: 'coach-corner-self', title: 'Prioriser votre propre combat', detail: 'Préserver votre performance, mais décevoir le jeune combattant au moment le plus important.', effects: { confidence: 1, popularity: -2 }, fatigue: -2, readiness: 11, coachingAction: 'finish', reaction: 'ambition' },
     ],
   }
@@ -2605,7 +2730,7 @@ function getLateCareerNarrativeQuestion(decisionIndex: number, context: CareerNa
       prompt: `Un combattant classé nº ${rivalRank} affirme que vous choisissez vos adversaires et réclame votre place. Accepter son défi peut réellement en faire votre prochaine opposition.`,
       choices: [
         { id: `${eventId}-accept`, title: 'Accepter le défi face aux caméras', detail: 'Créer une rivalité forte et demander officiellement ce combat, avec toute la pression que cela implique.', effects: { notoriety: 5, confidence: 2 }, fatigue: 6, readiness: 4, buzz: 9, rankedCallout: true, reaction: 'trash-talk' },
-        { id: `${eventId}-technical`, title: 'Démonter son style sans l’insulter', detail: 'Répondre avec précision et laisser le promoteur décider.', effects: { fightIq: 1, composure: 2, notoriety: 2 }, fatigue: 2, readiness: 7, buzz: 3, reaction: 'professionalism' },
+        { id: `${eventId}-technical`, title: 'Démonter son style sans l’insulter', detail: 'Répondre avec précision et laisser le promoteur décider.', effects: { discipline: 1, composure: 2, notoriety: 2 }, fatigue: 2, readiness: 7, buzz: 3, reaction: 'professionalism' },
         { id: `${eventId}-walk`, title: 'Quitter la scène sans répondre', detail: 'Préserver le camp, mais alimenter les accusations de fuite.', effects: { discipline: 2, popularity: -2 }, fatigue: -1, readiness: 10, buzz: -5 },
       ],
     },
@@ -2632,7 +2757,7 @@ function getLateCareerNarrativeQuestion(decisionIndex: number, context: CareerNa
       prompt: 'Le format long peut transformer votre image, mais aucune phrase maladroite ne pourra être coupée au montage.',
       choices: [
         { id: `${eventId}-story`, title: 'Raconter les coulisses de la carrière', detail: 'Construire une image authentique avec un risque modéré de polémique.', effects: { popularity: 4, notoriety: 3 }, fatigue: 4, readiness: 4, buzz: 7, reaction: 'showmanship' },
-        { id: `${eventId}-expert`, title: 'Parler uniquement de technique', detail: 'Renforcer la crédibilité et préparer une possible reconversion médiatique.', effects: { fightIq: 2, notoriety: 2, composure: 1 }, fatigue: 3, readiness: 6, buzz: 3, reaction: 'professionalism' },
+        { id: `${eventId}-expert`, title: 'Parler uniquement de technique', detail: 'Renforcer la crédibilité et préparer une possible reconversion médiatique.', effects: { discipline: 2, notoriety: 2, composure: 1 }, fatigue: 3, readiness: 6, buzz: 3, reaction: 'professionalism' },
         { id: `${eventId}-hot`, title: 'Donner des avis tranchés sur toute la division', detail: 'Faire exploser les extraits viraux, avec un fort risque de bad buzz et de nouveaux ennemis.', effects: { notoriety: 6, popularity: -1 }, fatigue: 6, readiness: 2, buzz: -9, reaction: 'trash-talk' },
       ],
     },
@@ -2676,7 +2801,7 @@ function getLateCareerNarrativeQuestion(decisionIndex: number, context: CareerNa
       eventId, category: 'Lifestyle', title: 'Le vestiaire vous considère désormais comme un leader',
       prompt: 'Une dispute entre deux jeunes combattants menace la cohésion de l’équipe. Votre intervention aura du poids, mais vous demandera du temps et de l’énergie.',
       choices: [
-        { id: `${eventId}-mediate`, title: 'Réunir les deux combattants et trancher', detail: 'Assumer l’autorité du vétéran et apaiser directement le conflit.', effects: { composure: 2, fightIq: 1, popularity: 2 }, fatigue: 5, readiness: 4, reaction: 'loyalty' },
+        { id: `${eventId}-mediate`, title: 'Réunir les deux combattants et trancher', detail: 'Assumer l’autorité du vétéran et apaiser directement le conflit.', effects: { composure: 3, popularity: 2 }, fatigue: 5, readiness: 4, reaction: 'loyalty' },
         { id: `${eventId}-coach`, title: 'Laisser le coach gérer', detail: 'Respecter les rôles et conserver votre énergie.', effects: { discipline: 2 }, fatigue: 0, readiness: 8, reaction: 'professionalism' },
         { id: `${eventId}-side`, title: 'Prendre publiquement parti', detail: 'Renforcer une alliance, mais fracturer durablement le vestiaire.', effects: { confidence: 2, popularity: -2 }, fatigue: 7, readiness: 3, buzz: -5, reaction: 'risk' },
       ],
@@ -2688,7 +2813,11 @@ function getLateCareerNarrativeQuestion(decisionIndex: number, context: CareerNa
 function getCareerOpportunityQuestion(stageIndex: number, styleId: string, decisionIndex: number, context: CareerNarrativeContext): CampQuestion {
   const cycle = Math.floor(decisionIndex / 8)
   const financial = getFinancialBenchmarks(stageIndex, context)
-  const cost = roundFinancialAmount(Math.max(financial.premiumCost, Math.min(context.cash * .24, context.currentPurse * .75)))
+  const coachCost = roundFinancialAmount(Math.max(financial.premiumCost, Math.min(context.cash * .24, context.currentPurse * .75)))
+  const relocationCost = roundFinancialAmount(Math.max(1_500, financial.premiumCost, context.currentPurse * .75) * getCareerRelocationCostMultiplier(context.relocationCount))
+  const cheaperRelocationCost = roundFinancialAmount(relocationCost * .8)
+  const relocationReserve = getCareerRelocationReserve(context.currentPurse, financial.standardCost)
+  const relocationAvailable = shouldOfferCareerRelocation(context.relocationCount, context.currentMonth, context.relocationCooldownUntil)
   const opportunityType = cycle % 3
   const nextCoachTier = Math.min(3, context.coachTier + 1)
   const coachEventId = `coach-premium-tier-${nextCoachTier}`
@@ -2719,17 +2848,17 @@ function getCareerOpportunityQuestion(stageIndex: number, styleId: string, decis
       title: `${coach}, coach premium, veut diriger la prochaine étape`,
       prompt: 'Les dernières victoires ont attiré un entraîneur reconnu. Son réseau et sa méthode peuvent accélérer la progression, mais son arrivée bouleversera la hiérarchie du camp.',
       choices: [
-        { id: `coach-hire-${nextTier}`, title: `Engager ${coach} comme coach principal`, detail: `Payer ${formatMoney(cost)} et lui confier la direction sportive. ${getMmaCoachBonusSummary(nextTier)}${nextTier === 3 ? ' ; ce coach de star partira après trois défaites consécutives.' : '.'}`, effects: { fightIq: 2, discipline: 1, composure: 1 }, fatigue: 4, readiness: 10, money: -cost, coachTier: nextTier, coachName: coach, teamName: context.teamName, reaction: 'ambition' },
+        { id: `coach-hire-${nextTier}`, title: `Engager ${coach} comme coach principal`, detail: `Payer ${formatMoney(coachCost)} et lui confier la direction sportive. ${getMmaCoachBonusSummary(nextTier)}${nextTier === 3 ? ' ; ce coach de star partira après trois défaites consécutives.' : '.'}`, effects: { fightIq: 2, discipline: 1, composure: 1 }, fatigue: 4, readiness: 10, money: -coachCost, coachTier: nextTier, coachName: coach, teamName: context.teamName, reaction: 'ambition' },
         { id: `coach-loyal-${nextTier}`, title: 'Rester fidèle au coach historique', detail: 'Préserver la confiance et la continuité, au prix d’une progression moins accélérée.', effects: { composure: 2, discipline: 1 }, fatigue: -2, readiness: 8, reaction: 'loyalty' },
       ],
     }
   }
 
-  if (stageIndex >= 6 && context.currentRank !== null && (context.currentCountryId !== 'usa' || !shouldOfferCareerRelocation(context.relocationCount))) {
+  if (stageIndex >= 6 && context.currentRank !== null && (context.currentCountryId !== 'usa' || !relocationAvailable)) {
     return getUtcCareerBaseQuestion(decisionIndex, context)
   }
 
-  if (!shouldOfferCareerRelocation(context.relocationCount)) {
+  if (!relocationAvailable) {
     return getLongTermInvestmentQuestion(stageIndex, decisionIndex, context)
   }
 
@@ -2744,8 +2873,8 @@ function getCareerOpportunityQuestion(stageIndex: number, styleId: string, decis
       title: `${first.team} propose de rejoindre sa team`,
       prompt: `La structure de ${first.city} a suivi les derniers combats. Elle offre un environnement ${first.focus === 'complete' ? 'MMA complet' : first.focus}, mais exige de quitter les repères actuels.`,
       choices: [
-        { id: `team-join-${cycle}`, title: `Rejoindre définitivement ${first.team}`, detail: `S’installer à ${first.city} pour ${formatMoney(cost)} et bénéficier durablement de cette spécialisation.`, effects: getMmaDestinationEffects(first.focus), fatigue: 9, readiness: 9, money: -cost, teamName: first.team, teamFocus: first.focus, relocateCountryId: first.countryId, relocateCity: first.city, personalMilestone: `Nouvelle vie à ${first.city}`, reaction: 'ambition' },
-        { id: `team-camp-${cycle}`, title: 'Faire seulement un camp d’essai', detail: `Dépenser ${formatMoney(Math.round(cost * .5))} pour six semaines sans quitter définitivement la team actuelle.`, effects: { fightIq: 2, resilience: 1 }, fatigue: 11, readiness: 10, money: -Math.round(cost * .5), reaction: 'risk' },
+        { id: `team-join-${cycle}`, title: `Rejoindre définitivement ${first.team}`, detail: `S’installer à ${first.city} pour ${formatMoney(relocationCost)} tout en conservant ${formatMoney(relocationReserve)} pour deux camps.`, effects: getMmaDestinationEffects(first.focus), fatigue: 9, readiness: 9, money: -relocationCost, minimumCash: relocationCost + relocationReserve, teamName: first.team, teamFocus: first.focus, relocateCountryId: first.countryId, relocateCity: first.city, personalMilestone: `Nouvelle vie à ${first.city}`, reaction: 'ambition' },
+        { id: `team-camp-${cycle}`, title: 'Faire seulement un camp d’essai', detail: `Dépenser ${formatMoney(Math.round(relocationCost * .5))} pour six semaines sans quitter définitivement la team actuelle.`, effects: { fightIq: 2, resilience: 1 }, fatigue: 11, readiness: 10, money: -Math.round(relocationCost * .5), reaction: 'risk' },
         { id: `team-stay-${cycle}`, title: `Rester avec ${context.teamName}`, detail: 'Préserver les automatismes, la loyauté et la stabilité financière.', effects: { composure: 2, discipline: 1 }, fatigue: -3, readiness: 8, reaction: 'loyalty' },
       ],
     }
@@ -2757,8 +2886,8 @@ function getCareerOpportunityQuestion(stageIndex: number, styleId: string, decis
     title: 'Deux pays proposent une nouvelle base pour faire décoller la carrière',
     prompt: 'S’expatrier modifie le réseau d’entraîneurs, les futures organisations accessibles, le coût de la vie et l’identité publique du combattant.',
     choices: [
-      { id: `expatriate-first-${cycle}`, title: `S’installer à ${first.city}`, detail: `Rejoindre ${first.team} pour ${formatMoney(cost)} et reconstruire son quotidien dans un nouveau pays.`, effects: { ...getMmaDestinationEffects(first.focus), notoriety: 2 }, fatigue: 12, readiness: 8, money: -cost, teamName: first.team, teamFocus: first.focus, relocateCountryId: first.countryId, relocateCity: first.city, personalMilestone: `Expatriation à ${first.city}`, reaction: 'risk' },
-      { id: `expatriate-second-${cycle}`, title: `Choisir ${second.city}`, detail: `S’engager avec ${second.team} pour ${formatMoney(Math.round(cost * .8))}.`, effects: { ...getMmaDestinationEffects(second.focus), confidence: 1 }, fatigue: 10, readiness: 9, money: -Math.round(cost * .8), teamName: second.team, teamFocus: second.focus, relocateCountryId: second.countryId, relocateCity: second.city, personalMilestone: `Expatriation à ${second.city}`, reaction: 'ambition' },
+      { id: `expatriate-first-${cycle}`, title: `S’installer à ${first.city}`, detail: `Rejoindre ${first.team} pour ${formatMoney(relocationCost)} et garder ${formatMoney(relocationReserve)} pour deux camps.`, effects: { ...getMmaDestinationEffects(first.focus), notoriety: 2 }, fatigue: 12, readiness: 8, money: -relocationCost, minimumCash: relocationCost + relocationReserve, teamName: first.team, teamFocus: first.focus, relocateCountryId: first.countryId, relocateCity: first.city, personalMilestone: `Expatriation à ${first.city}`, reaction: 'risk' },
+      { id: `expatriate-second-${cycle}`, title: `Choisir ${second.city}`, detail: `S’engager avec ${second.team} pour ${formatMoney(cheaperRelocationCost)} et garder ${formatMoney(relocationReserve)} de réserve.`, effects: { ...getMmaDestinationEffects(second.focus), confidence: 1 }, fatigue: 10, readiness: 9, money: -cheaperRelocationCost, minimumCash: cheaperRelocationCost + relocationReserve, teamName: second.team, teamFocus: second.focus, relocateCountryId: second.countryId, relocateCity: second.city, personalMilestone: `Expatriation à ${second.city}`, reaction: 'ambition' },
       { id: `expatriate-refuse-${cycle}`, title: 'Refuser l’expatriation', detail: 'Conserver sa base, son entourage et ses repères, même si le réseau international progressera plus lentement.', effects: { composure: 2, popularity: -1 }, fatigue: -4, readiness: 8, reaction: 'loyalty' },
     ],
   }
@@ -2836,7 +2965,7 @@ export function getEarlyCareerMatchmakingRating(
   const levelAdjustment = clamp(Math.round(overall - expectedOverall), -3, 3)
   const debutProtection = amateurFights === 0 && overall <= expectedOverall ? 1 : 0
   const styleAdjustment = styleId === 'striking-school' ? 2 : styleId === 'ground-school' ? -1 : 0
-  return clamp(rawRating + levelAdjustment + styleAdjustment - debutProtection, 45, 68)
+  return clamp(rawRating + 2 + levelAdjustment + styleAdjustment - debutProtection, 46, 69)
 }
 
 export function getStreetOriginQuestion(progress: CareerProgress, city: string): CampQuestion {
@@ -2958,8 +3087,8 @@ export function getArchetypeSignatureQuestion(adolescenceId: string, stageIndex:
       title: 'Le vestiaire se fracture',
       prompt: 'Plusieurs partenaires veulent quitter le club après un conflit avec l’entraîneur principal. Tous se tournent vers vous. Sauver le collectif peut renforcer votre stature, mais la crise tombe au pire moment du camp.',
       choices: [
-        { id: 'signature-leader-coach', title: 'Soutenir publiquement le coach', detail: 'Rétablir une autorité claire, quitte à perdre une partie du vestiaire.', effects: { discipline: 2, fightIq: 1, popularity: -2 }, fatigue: 7, readiness: 7, reaction: 'loyalty', personalMilestone: 'A soutenu son entraîneur lorsque le vestiaire menaçait de se briser' },
-        { id: 'signature-leader-mediate', title: 'Réunir tout le monde et imposer une médiation', detail: 'Consacrer du temps à chaque camp pour conserver le coach comme les partenaires.', effects: { composure: 2, popularity: 2, fightIq: 1 }, fatigue: 11, readiness: 8, reaction: 'professionalism', personalMilestone: 'A réuni un vestiaire divisé et sauvé l’unité de son club' },
+        { id: 'signature-leader-coach', title: 'Soutenir publiquement le coach', detail: 'Rétablir une autorité claire, quitte à perdre une partie du vestiaire.', effects: { discipline: 2, composure: 1, popularity: -2 }, fatigue: 7, readiness: 7, reaction: 'loyalty', personalMilestone: 'A soutenu son entraîneur lorsque le vestiaire menaçait de se briser' },
+        { id: 'signature-leader-mediate', title: 'Réunir tout le monde et imposer une médiation', detail: 'Consacrer du temps à chaque camp pour conserver le coach comme les partenaires.', effects: { composure: 3, popularity: 2 }, fatigue: 11, readiness: 8, reaction: 'professionalism', personalMilestone: 'A réuni un vestiaire divisé et sauvé l’unité de son club' },
         { id: 'signature-leader-players', title: 'Prendre le parti des combattants', detail: 'Assumer le risque de changer la hiérarchie du gym et devenir le visage du groupe.', effects: { confidence: 2, popularity: 3, discipline: -2 }, fatigue: 13, readiness: 6, reaction: 'showmanship', personalMilestone: 'A pris la tête du vestiaire au risque de rompre avec son entraîneur' },
       ],
     }
@@ -2971,8 +3100,8 @@ export function getArchetypeSignatureQuestion(adolescenceId: string, stageIndex:
     title: 'Deux dates qui ne peuvent pas coexister',
     prompt: 'Un moment familial irremplaçable tombe le même week-end qu’une étape centrale du camp. Pour la première fois, l’équilibre entre la vie et la cage ne peut pas être parfait.',
     choices: [
-      { id: 'signature-balanced-camp', title: 'Choisir intégralement le camp', detail: 'Faire passer la trajectoire sportive avant la promesse faite aux proches.', effects: { discipline: 2, technique: 1, composure: -2 }, fatigue: 12, readiness: 14, reaction: 'ambition', personalMilestone: 'A sacrifié un moment familial majeur pour ne pas interrompre son ascension' },
-      { id: 'signature-balanced-split', title: 'Organiser le camp autour de l’événement', detail: 'Payer en fatigue ce compromis, mais rester présent dans les deux vies.', effects: { composure: 2, fightIq: 1, resilience: 1 }, fatigue: 8, readiness: 10, reaction: 'professionalism', personalMilestone: 'A trouvé un compromis entre un camp décisif et sa vie familiale' },
+      { id: 'signature-balanced-camp', title: 'Choisir intégralement le camp', detail: 'Faire passer la trajectoire sportive avant la promesse faite aux proches.', effects: { discipline: 2, confidence: 1, composure: -2 }, fatigue: 12, readiness: 14, reaction: 'ambition', personalMilestone: 'A sacrifié un moment familial majeur pour ne pas interrompre son ascension' },
+      { id: 'signature-balanced-split', title: 'Organiser le camp autour de l’événement', detail: 'Payer en fatigue ce compromis, mais rester présent dans les deux vies.', effects: { composure: 2, confidence: 1, resilience: 1 }, fatigue: 8, readiness: 10, reaction: 'professionalism', personalMilestone: 'A trouvé un compromis entre un camp décisif et sa vie familiale' },
       { id: 'signature-balanced-family', title: 'Être pleinement présent avec vos proches', detail: 'Accepter une préparation moins avancée afin de ne pas transformer la carrière en unique horizon.', effects: { popularity: 2, resilience: 2, discipline: -1 }, fatigue: -8, readiness: 5, reaction: 'loyalty', personalMilestone: 'A choisi ses proches lorsque la carrière exigeait un sacrifice de plus' },
     ],
   }
@@ -3047,7 +3176,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
       const mediaQuestion = getSpecialEventQuestion(notoriety, stageIndex)
       return { ...mediaQuestion, eventId: `media-guarantee-${Math.floor(decisionIndex / 10)}`, category: 'Média' }
     }
-    const relocationStillRequired = shouldOfferCareerRelocation(narrativeContext.relocationCount)
+    const relocationStillRequired = shouldOfferCareerRelocation(narrativeContext.relocationCount, narrativeContext.currentMonth, narrativeContext.relocationCooldownUntil)
     if (narrativeSlot === 5 && relocationStillRequired) return getCareerOpportunityQuestion(stageIndex, styleId, decisionIndex, narrativeContext)
     const coachingArcEligible = narrativeContext.age >= 34 && stageIndex >= 3 && narrativeContext.totalWins >= 10
       && !['declined', 'completed'].includes(narrativeContext.coachingArc.status)
@@ -3115,7 +3244,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
       title: 'Une décision pour votre avenir financier',
       prompt: 'Entre le prochain combat et la vie quotidienne, chaque euro peut servir le camp, votre sécurité ou un futur investissement.',
       choices: [
-        { id: 'finance-physio', title: 'Payer un préparateur physique', detail: `Investir ${formatMoney(financial.standardCost)} dans le corps et la prévention des blessures.`, effects: { athleticism: 1, resilience: 1 }, fatigue: -12, readiness: 10, money: -financial.standardCost, reaction: 'ambition' },
+        { id: 'finance-physio', title: 'Payer un préparateur physique', detail: `Investir ${formatMoney(financial.standardCost)} dans le corps et la prévention des blessures.`, effects: { resilience: 2, discipline: 1 }, fatigue: -12, readiness: 10, money: -financial.standardCost, reaction: 'ambition' },
         { id: 'finance-invest', title: 'Placer une part du salaire de combat', detail: `Immobiliser ${formatMoney(financial.safeInvestment)} pour commencer à construire l’après-carrière.`, effects: { discipline: 1 }, fatigue: 0, readiness: 4, money: -financial.safeInvestment, investment: financial.safeInvestment, reaction: 'professionalism' },
         { id: 'finance-side-job', title: supplementalIncomeLabel, detail: `Gagner ${formatMoney(financial.supplementalIncome)} grâce à une opportunité cohérente avec votre niveau sportif et votre visibilité, avec un mois plus éprouvant.`, effects: { resilience: 1 }, fatigue: 12, readiness: 5, money: financial.supplementalIncome, reaction: 'loyalty' },
       ],
@@ -3164,7 +3293,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
       title: 'Le matériel du prochain camp',
       prompt: 'Le club peut fournir le strict minimum, mais votre coach propose plusieurs niveaux de préparation payante.',
       choices: [
-        { id: 'equipment-premium', title: 'Financer du matériel et un suivi premium', detail: `Dépenser ${formatMoney(financial.standardCost)} pour travailler dans les meilleures conditions.`, effects: { technique: 1, discipline: 1 }, fatigue: -3, readiness: 10, money: -financial.standardCost },
+        { id: 'equipment-premium', title: 'Financer du matériel et un suivi premium', detail: `Dépenser ${formatMoney(financial.standardCost)} pour travailler dans les meilleures conditions.`, effects: { confidence: 1, discipline: 2 }, fatigue: -3, readiness: 10, money: -financial.standardCost },
         { id: 'equipment-club', title: 'Utiliser la formule du club', detail: `Une solution raisonnable à ${formatMoney(financial.routineCost)}, sans avantage exceptionnel.`, effects: { discipline: 1 }, fatigue: 0, readiness: 7, money: -financial.routineCost },
         { id: 'equipment-used', title: 'Économiser et acheter d’occasion', detail: 'Préserver la trésorerie, au prix d’une préparation plus lente.', fatigue: 2, readiness: 4 },
       ],
@@ -3894,9 +4023,9 @@ function getOpponentCompleteness(stageIndex: number, playerRank: number | null, 
 
 function getMatchupModifier(plan: FightPlan, archetype: OpponentArchetype) {
   const matrix: Record<OpponentArchetype, Record<FightPlan, number>> = {
-    Striker: { striking: -3, takedown: 7, ground: 4, counter: 0 },
-    Lutteur: { striking: 2, takedown: -6, ground: -2, counter: 3 },
-    Grappler: { striking: 6, takedown: -2, ground: -7, counter: 2 },
+    Striker: { striking: -3, takedown: 4, ground: 3, counter: 0 },
+    Lutteur: { striking: 1, takedown: -6, ground: -2, counter: 2 },
+    Grappler: { striking: 4, takedown: -2, ground: -7, counter: 1 },
     Complet: { striking: 0, takedown: 0, ground: 0, counter: 1 },
   }
   return matrix[archetype][plan]
@@ -4064,6 +4193,10 @@ function getRoundScenarios(styleId: string, fight: ActiveFight, domains: ReturnT
   const earlyLegPool = ['inside-lowkick', 'outside-calfkick', 'lowkick-cross'].map((id) => getTechniqueById(id)!).filter(Boolean)
   const antiWrestlingPool = ['sprawl-uppercut', 'underhook-pivot', 'technical-standup', 'granby-backtake'].map((id) => getTechniqueById(id)!).filter(Boolean)
   const tacticalPreparation = fight.tacticalPreparation ?? { takedownDefense: 0, lowKickGameplan: 0, opponentPlanChosen: false }
+  const nemesisPreparation = tacticalPreparation.nemesis
+  const nemesisPlan = nemesisPreparation && getNemesisPlanBonus(nemesisPreparation, fight.opponent, nemesisPreparation.plan).score > 0
+    ? nemesisPreparation.plan
+    : null
   if (fight.archetype === 'Lutteur' && (fight.opponentLegDamage ?? 0) >= 2) {
     tacticalTechnique = getTechniqueById('attack-damaged-leg')!
   } else if (fight.archetype === 'Lutteur' && tacticalPreparation.lowKickGameplan >= 3 && fight.round <= 2) {
@@ -4075,8 +4208,12 @@ function getRoundScenarios(styleId: string, fight: ActiveFight, domains: ReturnT
     tacticalTechnique = earlyLegPool[seededIndex(fight.variationSeed ?? 1, 19, earlyLegPool.length)]
   }
   if (fight.opponentCut) tacticalTechnique = getTechniqueById('attack-open-cut')!
+  else if (nemesisPlan) tacticalTechnique = pickTechnique(regular.filter((technique) => technique.plan === nemesisPlan), fight, 29)
   if (tacticalTechnique.id === identityTechnique.id) {
-    tacticalTechnique = pickTechnique(regular.filter((technique) => matchupPlans[fight.archetype].includes(technique.plan) && technique.id !== identityTechnique.id), fight, 17)
+    const preparedPool = nemesisPlan
+      ? regular.filter((technique) => technique.plan === nemesisPlan && technique.id !== identityTechnique.id)
+      : regular.filter((technique) => matchupPlans[fight.archetype].includes(technique.plan) && technique.id !== identityTechnique.id)
+    tacticalTechnique = pickTechnique(preparedPool, fight, 17)
   }
 
   const spectacularTechnique = getTechniqueById(fight.spectacularTechniqueId)
@@ -4103,7 +4240,7 @@ function getRoundScenarios(styleId: string, fight: ActiveFight, domains: ReturnT
 
   const scenarios: RoundScenario[] = [
     techniqueToScenario(identityTechnique, 'identity', 'ARME NATURELLE', 2, 9),
-    techniqueToScenario(tacticalTechnique, 'adverse', fight.opponentCut ? 'BLESSURE OUVERTE' : (fight.opponentLegDamage ?? 0) >= 2 ? 'JAMBE FRAGILISÉE' : fight.round === 1 ? 'TRAVAIL D’USURE' : 'LECTURE DU MATCHUP', 0, 13),
+    techniqueToScenario(tacticalTechnique, 'adverse', fight.opponentCut ? 'BLESSURE OUVERTE' : nemesisPlan ? 'PLAN ANTI-NÉMÉSIS' : (fight.opponentLegDamage ?? 0) >= 2 ? 'JAMBE FRAGILISÉE' : fight.round === 1 ? 'TRAVAIL D’USURE' : 'LECTURE DU MATCHUP', 0, 13),
     chaosScenario,
   ]
   const orders = [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [2, 1, 0], [1, 0, 2]]
@@ -4132,12 +4269,14 @@ export function estimateFightWinChance(
   tacticalPreparation: FightCampPreparation = { takedownDefense: 0, lowKickGameplan: 0, opponentPlanChosen: false },
   eliteCompleteness = 0,
   traits?: TraitScores,
+  opponentName = '',
+  winChanceCap = .86,
 ) {
   const playerEnergy = clamp(100 - Math.round(fatigue * .45) + Math.round((domains.cardio - 60) * .2), 35, 100)
   const mentalModifier = (confidence - 50) * .04
     + clamp((teamTrust - 65) * .025, -1.25, 1.5)
     - Math.min(1.25, getTrailingLosses(recentResults) * .45)
-  const readinessModifier = clamp((readiness - 70) * .12, -9, 4)
+  const readinessModifier = clamp((readiness - 70) * .08, -7, 3)
   const fatigueModifier = -Math.max(0, fatigue - 35) * .05
   const planScores: Record<FightPlan, number> = { striking: domains.striking, takedown: domains.wrestling, ground: domains.ground, counter: domains.defense }
   const rounds = Math.max(1, totalRounds)
@@ -4145,7 +4284,7 @@ export function estimateFightWinChance(
 
   for (let round = 1; round <= rounds; round += 1) {
     const previewFight: ActiveFight = {
-      opponent: 'Matchup preview', opponentRating, archetype, round, totalRounds: rounds,
+      opponent: opponentName || 'Matchup preview', opponentRating, archetype, round, totalRounds: rounds,
       playerEnergy, opponentEnergy: 100, rounds: [], purse: 0,
       tacticalPreparation,
       eliteCompleteness,
@@ -4154,6 +4293,7 @@ export function estimateFightWinChance(
     const bestScenarioScore = Math.max(...readableScenarios.map((scenario) => (
       planScores[scenario.plan] + scenario.modifier + getScenarioMatchupModifier(scenario, previewFight, domains)
         + (traits ? getMmaProfileFightModifiers(traits, scenario.plan, round, rounds).scoreModifier : 0)
+        + (scenario.id === 'adverse' ? getNemesisPlanBonus(tacticalPreparation.nemesis, previewFight.opponent, scenario.plan).score : 0)
     )))
     const expectedPlayerScore = bestScenarioScore
       + mentalModifier
@@ -4163,7 +4303,7 @@ export function estimateFightWinChance(
       - injuryPenalty
       + (playerEnergy - 70) * .08
     const expectedOpponentScore = opponentRating + (100 - 70) * .08
-    roundProbabilities.push(clamp(.5 + (expectedPlayerScore - expectedOpponentScore) * .06, .08, .92))
+    roundProbabilities.push(clamp(.5 + (expectedPlayerScore - expectedOpponentScore) * .04, .12, winChanceCap))
   }
 
   if (rounds === 1) return Math.round(roundProbabilities[0] * 100)
@@ -4177,7 +4317,8 @@ export function estimateFightWinChance(
     distribution = next
   }
   const requiredWins = Math.floor(rounds / 2) + 1
-  return Math.round(distribution.slice(requiredWins).reduce((sum, probability) => sum + probability, 0) * 100)
+  const fightWinProbability = distribution.slice(requiredWins).reduce((sum, probability) => sum + probability, 0)
+  return Math.round(Math.min(winChanceCap, fightWinProbability) * 100)
 }
 
 function nextStageIndex(current: number, record: RecordBook, won: boolean, overall: number) {
@@ -4263,6 +4404,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     overall,
     progress.week,
     progress.gflTitleShotBlockedUntil,
+    hasEliteMmaSpecialty(style.id, progress.traits, 'gfl'),
   )
   const projectedTitleName = progress.stageIndex === 4
     ? `Ceinture ${leagueRoute.proPrivate}`
@@ -4284,6 +4426,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     careerEarnings: finances.careerEarnings,
     isChampion: isCurrentLeagueChampion,
     age,
+    currentMonth: progress.week,
     currentCountryId: activeCountryId,
     currentRank: playerLeagueRank,
     coachTier: progress.coachTier ?? 0,
@@ -4298,6 +4441,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     fightCampPreparation: progress.fightCampPreparation ?? { takedownDefense: 0, lowKickGameplan: 0, opponentPlanChosen: false },
     relocationOffersSeen: progress.relocationOffersSeen ?? 0,
     relocationCount: progress.relocationCount ?? 0,
+    relocationCooldownUntil: progress.relocationCooldownUntil ?? 0,
     investmentVentures: progress.investmentVentures ?? [],
     firstTitleMonth: careerStats.firstTitleMonth ?? null,
     utcTitleMonth: careerStats.utcTitleMonth ?? null,
@@ -4327,6 +4471,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     && progress.stageIndex >= 4
     && Boolean(progress.activeContract)
     && !(progress.eventHistory ?? []).includes('street-midcareer-return')
+  const nemesisCampQuestion = !progress.activeInjury
+    && !progress.pendingContractOffer
+    && progress.bmfArc?.status !== 'offered'
+    ? getNemesisCampQuestion(progress.fightHistory ?? [], progress.lastDefeatOpponent, progress.traits, progress.stageIndex, narrativeContext)
+    : null
   const archetypeSignatureQuestion = getArchetypeSignatureQuestion(background.adolescence.id, progress.stageIndex, currentPurse)
   const archetypeSignatureEligible = Boolean(archetypeSignatureQuestion)
     && progress.week >= 72
@@ -4339,6 +4488,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     ? getStreetOriginQuestion(progress, background.homeCity)
     : streetReturnEligible
       ? getStreetReturnQuestion(progress.stageIndex, currentPurse)
+      : nemesisCampQuestion
+        ? nemesisCampQuestion
       : archetypeSignatureEligible
         ? archetypeSignatureQuestion!
       : standardQuestion
@@ -4349,6 +4500,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     ? currentQuestion.choices.find((choice) => choice.id !== coachOfferChoice.id)
     : undefined
   const isCoachOffer = Boolean(coachOfferChoice && coachRefusalChoice)
+  const isNemesisCampQuestion = Boolean(currentQuestion.eventId?.startsWith('nemesis-camp-'))
   const questionCategorySlug = getQuestionCategorySlug(currentQuestion.category)
   const financialNarrativeVisual = getFinancialNarrativeVisual(currentQuestion, activeCountryId, wealth)
   const largestCapitalMove = Math.max(0, ...currentQuestion.choices.map((choice) => Math.max(Math.abs(choice.money ?? 0), choice.investment ?? 0, choice.sponsorship ?? 0)))
@@ -4397,6 +4549,16 @@ export default function MmaCareerGame({ identity, style, physical, background, i
   ), [activeCountryId, playerLeagueRank, progress.opponentHistory, progress.opponentSeed, progress.stageIndex, rankedOpponent?.name, rankedOpponent?.rank, totalLosses, totalWins])
   const upcomingOpponentProfile = projectedLeagueTitleFight ? generatedOpponentProfile : progress.pendingRematchOpponent ?? generatedOpponentProfile
   const displayedOpponentProfile = progress.scheduledOpponent ?? upcomingOpponentProfile
+  const rankedDisplayOpponent = opponentAnnounced && displayedOpponentProfile.ranking ? displayedOpponentProfile : null
+  const mediaRivalSelection = getRankedOpponentSelection(progress.stageIndex, playerLeagueRank, (progress.opponentSeed ?? 1) + 811, false, false)
+  const mediaRivalProfile = progress.scheduledOpponent ?? generateOpponentProfile(
+    progress.stageIndex,
+    totalWins + totalLosses,
+    progress.opponentHistory ?? [],
+    mediaRivalSelection,
+    (progress.opponentSeed ?? 1) + 811,
+    activeCountryId,
+  )
   const upcomingOpponent = displayedOpponentProfile.name
   const upcomingOpponentRecord = displayedOpponentProfile.record
   const upcomingArchetype = displayedOpponentProfile.archetype
@@ -4409,10 +4571,10 @@ export default function MmaCareerGame({ identity, style, physical, background, i
   const activeInjuryPenalty = progress.activeInjury?.fightPenalty ?? 0
   const projectedCompleteness = getOpponentCompleteness(progress.stageIndex, playerLeagueRank, upcomingArchetype)
   const liveTacticalPreparation = progress.fightCampPreparation ?? { takedownDefense: 0, lowKickGameplan: 0, opponentPlanChosen: false }
-  const estimatedWinChance = estimateFightWinChance(style.id, domains, proposedOpponentRating, upcomingArchetype, progress.readiness, progress.fatigue, progress.traits.confidence, teamTrust, progress.recentResults ?? [], projectedRounds, activeInjuryPenalty, liveTacticalPreparation, projectedCompleteness, progress.traits)
+  const estimatedWinChance = estimateFightWinChance(style.id, domains, proposedOpponentRating, upcomingArchetype, progress.readiness, progress.fatigue, progress.traits.confidence, teamTrust, progress.recentResults ?? [], projectedRounds, activeInjuryPenalty, liveTacticalPreparation, projectedCompleteness, progress.traits, upcomingOpponent, projectedLeagueTitleFight ? .72 : .86)
   const delayedInjuryPenalty = progress.activeInjury && scheduledFightMonth + 2 < progress.activeInjury.recoveryUntil ? activeInjuryPenalty : 0
-  const delayedWinChance = estimateFightWinChance(style.id, domains, proposedOpponentRating, upcomingArchetype, clamp(progress.readiness + 20), clamp(progress.fatigue - 8), progress.traits.confidence, teamTrust - 2, progress.recentResults ?? [], projectedRounds, delayedInjuryPenalty, liveTacticalPreparation, projectedCompleteness, progress.traits)
-  const easierWinChance = estimateFightWinChance(style.id, domains, Math.max(stage.baseRating - 2, proposedOpponentRating - 5), upcomingArchetype, progress.readiness, progress.fatigue, progress.traits.confidence, teamTrust - 1, progress.recentResults ?? [], projectedRounds, activeInjuryPenalty, liveTacticalPreparation, projectedCompleteness, progress.traits)
+  const delayedWinChance = estimateFightWinChance(style.id, domains, proposedOpponentRating, upcomingArchetype, clamp(progress.readiness + 20), clamp(progress.fatigue - 8), progress.traits.confidence, teamTrust - 2, progress.recentResults ?? [], projectedRounds, delayedInjuryPenalty, liveTacticalPreparation, projectedCompleteness, progress.traits, upcomingOpponent)
+  const easierWinChance = estimateFightWinChance(style.id, domains, Math.max(stage.baseRating - 2, proposedOpponentRating - 5), upcomingArchetype, progress.readiness, progress.fatigue, progress.traits.confidence, teamTrust - 1, progress.recentResults ?? [], projectedRounds, activeInjuryPenalty, liveTacticalPreparation, projectedCompleteness, progress.traits, upcomingOpponent, projectedLeagueTitleFight ? .72 : .86)
   const fightOfferAvailable = progress.phase === 'training' && !streetOpeningPending && !streetReturnEligible && !pendingContractOffer && !bmfOfferPending && !isFreeAgent && !waitingForTravel && opponentAnnounced && !progress.scheduledOpponent
   const canRequestEasierOpponent = progress.stageIndex <= 3 || progress.stageIndex === 4 && !privateRank || progress.stageIndex === 5 && !gflRank
 
@@ -4468,7 +4630,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     const recruitmentDecision = evaluateUtcRecruitment({
       professionalWins: progress.record.proWins,
       professionalLosses: progress.record.proLosses,
-      overall: getOverall(progress.traits),
+      overall: getOverall(progress.traits) - (style.id === 'mma-school' ? 1 : 0),
       notoriety: progress.traits.notoriety,
       gflRank: getPlayerGflRank(progress.gflRankingPoints ?? 0),
       isGflChampion: progress.activeLeagueTitle === 'gfl',
@@ -4478,10 +4640,12 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       gflFinishes: progress.gflFinishes,
       gflRecentResults: progress.gflRecentResults,
       hasPromisingProspectBadge: (progress.badges ?? []).includes(promisingProspectBadge),
+      hasEliteSpecialty: hasEliteMmaSpecialty(style.id, progress.traits, 'utc'),
       age: getCareerAge(identity.age, progress.week),
       currentMonth: progress.week,
       utcReentryBlockedUntil: progress.utcReentryBlockedUntil,
       utcApproachCooldownUntil: progress.utcApproachCooldownUntil,
+      recruitmentAttempts: progress.utcRecruitmentAttempts,
     })
     if (
       progress.phase !== 'training'
@@ -4527,10 +4691,20 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     const eligibleAfterTitleFailure = (stats?.utcTitleFailures ?? 0) > 0
       && progress.week >= (stats?.lastUtcTitleFailureMonth ?? 0) + 1
     const eligibleAsUtcChampion = progress.activeLeagueTitle === 'utc'
+    const establishedUtcFighter = (progress.majorLeagueWins ?? 0) >= 6
+    const bmfHeat = Math.min(3, Math.floor((progress.controversy ?? 0) / 12))
+      + Math.min(1, Math.floor((progress.record.kos + progress.record.submissions) / 8))
+      + Math.min(2, Math.floor((progress.majorLeagueWins ?? 0) / 4))
+      + (eligibleAfterTitleFailure ? 2 : 0)
+      + (eligibleAsUtcChampion ? 2 : 0)
+      + (establishedUtcFighter ? 2 : 0)
     if (!canOfferBmfChampionship({
       hasBadBoyBadge,
+      bmfHeat,
+      notoriety: progress.traits.notoriety,
       hasUtcTitleFailure: eligibleAfterTitleFailure,
       isUtcChampion: eligibleAsUtcChampion,
+      isEstablishedUtcFighter: establishedUtcFighter,
       isUnderUtcContract: progress.phase === 'training' && progress.activeContract?.league === 'utc',
       hasPendingDecision: Boolean(progress.pendingContractOffer || progress.contractMarket || progress.scheduledOpponent),
       alreadyHandled: Boolean(progress.bmfArc),
@@ -4550,12 +4724,12 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           eligibility: current.activeLeagueTitle === 'utc' ? 'utc-double-belt' : 'utc-title-failure',
         },
         journal: [
-          `OFFRE BMF · L’UTC propose ${opponent.name} sur cinq rounds pour un cashprize maximal de ${formatUsd(bmfCashPrizeUsd)}. Cette ceinture spéciale est réservée aux Bad Boys.`,
+          `OFFRE BMF · L’UTC propose ${opponent.name} sur cinq rounds pour un cashprize maximal de ${formatUsd(bmfCashPrizeUsd)}. Vos finitions, votre parcours UTC et la tension médiatique ont rendu ce combat inévitable.`,
           ...current.journal,
         ].slice(0, 6),
       }
     })
-  }, [progress.activeContract, progress.activeLeagueTitle, progress.bmfArc, progress.careerStats, progress.contractMarket, progress.pendingContractOffer, progress.personalityBadges, progress.phase, progress.scheduledOpponent, progress.week])
+  }, [progress.activeContract, progress.activeLeagueTitle, progress.bmfArc, progress.careerStats, progress.contractMarket, progress.controversy, progress.majorLeagueWins, progress.pendingContractOffer, progress.personalityBadges, progress.phase, progress.record.kos, progress.record.submissions, progress.scheduledOpponent, progress.traits.notoriety, progress.week])
 
   useEffect(() => {
     if (progress.phase === 'training') window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -4622,6 +4796,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       getOverall(current.traits),
       current.week,
       current.gflTitleShotBlockedUntil,
+      hasEliteMmaSpecialty(style.id, current.traits, 'gfl'),
     )
     const fightFormat = specialBmfFight || leagueTitleFight ? 'title' : getFightFormat(current.stageIndex, current.week, current.lastMajorFightMonth, livePrivateRank, liveGflRank, liveUtcRank, current.record, current.activeContract ?? null)
     const totalRounds = fightFormat === 'title' ? 5 : fightFormat === 'major' ? 3 : 1
@@ -4642,7 +4817,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       opponentRating: specialBmfFight
         ? Math.max(current.activeLeagueTitle === 'utc' ? 95 : 92, current.scheduledOpponentRating ?? 0)
         : (current.scheduledOpponentRating ?? calculateOpponentRating(current))
-          + (leagueTitleFight && liveLeague === 'gfl' ? 9 : leagueTitleFight && liveLeague === 'utc' && !defendingTitle ? 4 : 0),
+          + (leagueTitleFight && liveLeague === 'gfl' ? 9 : leagueTitleFight && liveLeague === 'utc' && !defendingTitle ? 6 : 0),
       archetype: fightOpponent.archetype,
       round: 1,
       totalRounds,
@@ -4797,6 +4972,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         getOverall(current.traits),
         current.week,
         current.gflTitleShotBlockedUntil,
+        hasEliteMmaSpecialty(style.id, current.traits, 'gfl'),
       )
       const liveRankedOpponent = getRankedOpponentSelection(current.stageIndex, livePlayerRank, current.opponentSeed ?? 1, liveChampion, liveTitleFight, current.entryMatchmakingRank ?? null)
       const rankedProposedProfile = generateOpponentProfile(
@@ -4811,7 +4987,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const entryOpponentDifficulty = current.entryMatchmakingRank !== null && current.entryMatchmakingRank !== undefined
         ? current.entryMatchmakingRank <= 5 ? 5 : current.entryMatchmakingRank <= 10 ? 3 : 1
         : 0
-      const proposedRating = calculateOpponentRating(current, entryOpponentDifficulty)
+      const proposedRating = current.pendingRematchOpponent && current.scheduledOpponentRating !== null && current.scheduledOpponentRating !== undefined
+        ? current.scheduledOpponentRating
+        : calculateOpponentRating(current, entryOpponentDifficulty)
 
       if (action === 'decline') {
         const nextDelay = 2 + Math.min(2, current.fightOfferDeclines ?? 0)
@@ -4914,7 +5092,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
   }
 
   function answerCampQuestion(choice: CampQuestionChoice) {
-    if (progress.phase !== 'training' || pendingContractOffer || bmfOfferPending || fightOfferAvailable || (choice.money ?? 0) < 0 && finances.cash < Math.abs(choice.money ?? 0)) return
+    if (progress.phase !== 'training' || pendingContractOffer || bmfOfferPending || fightOfferAvailable || (choice.money ?? 0) < 0 && finances.cash < Math.abs(choice.money ?? 0) || finances.cash < (choice.minimumCash ?? 0)) return
     const choiceTone = getChoiceTone(choice, currentQuestion.choices)
     setDecisionReveal({
       questionCategory: currentQuestion.category,
@@ -4942,6 +5120,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const reactionFit = getReactionFit(currentPersonality, choice.reaction)
       const careerIdentity = getCareerIdentityModifiers(currentPersonality, current.personalityBadges ?? [])
       const tradeoff = getDecisionTradeoff(choice)
+      const categoryAwareEffects = getCategoryAwareTraitEffects(currentQuestion.category, choice.effects)
+      const categoryAwareTradeoffEffects = getCategoryAwareTraitEffects(currentQuestion.category, tradeoff.effects)
       const hasPromisingProspect = (current.badges ?? []).includes(promisingProspectBadge)
       const trainingCeiling = Math.min(
         hasPromisingProspect ? 98 : 95,
@@ -4957,7 +5137,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const mediaDrivenChoice = currentQuestion.category === 'Média'
         || currentQuestion.category === 'Événement spécial'
         || ['trash-talk', 'showmanship', 'luxury', 'risk'].includes(choice.reaction ?? '')
-      for (const [key, amount] of Object.entries(choice.effects ?? {})) {
+      for (const [key, amount] of Object.entries(categoryAwareEffects)) {
         const trait = key as TraitKey
         let appliedAmount = amount ?? 0
         if (appliedAmount > 0 && coreTrainingTraits.includes(trait)) {
@@ -4973,7 +5153,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         if (appliedAmount > 0 && mediaDrivenChoice && (trait === 'notoriety' || trait === 'popularity')) appliedAmount *= careerIdentity.mediaGrowth
         traits[trait] = clamp(traits[trait] + appliedAmount, trait === 'notoriety' ? 0 : 25, trait === 'notoriety' ? 100 : hasPromisingProspect ? 98 : 95)
       }
-      for (const [key, amount] of Object.entries(tradeoff.effects ?? {})) {
+      for (const [key, amount] of Object.entries(categoryAwareTradeoffEffects)) {
         const trait = key as TraitKey
         traits[trait] = clamp(traits[trait] + (amount ?? 0), trait === 'notoriety' ? 0 : 25, trait === 'notoriety' ? 100 : 95)
       }
@@ -5057,7 +5237,13 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         amateurStartId: background.amateurStart.id,
       })
       const previousPersonalityBadges = (current.personalityBadges ?? []).slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
-      const badgePool = [...new Set([...previousPersonalityBadges, ...eligiblePersonalityBadges.map((badge) => badge.title)])]
+      const eligibleBadgeTitles = eligiblePersonalityBadges.map((badge) => badge.title)
+      const newlyEligibleBadges = eligibleBadgeTitles.filter((badge) => !previousPersonalityBadges.includes(badge))
+      const badgePool = [...new Set([
+        ...(newlyEligibleBadges.length > 0 ? newlyEligibleBadges : previousPersonalityBadges),
+        ...previousPersonalityBadges,
+        ...eligibleBadgeTitles,
+      ])]
       if (choice.forcePersonalityBadge) {
         const replaceIndex = badgePool.indexOf(choice.forcePersonalityBadge)
         if (replaceIndex >= 0) badgePool.splice(replaceIndex, 1)
@@ -5102,8 +5288,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const careerBadges = [...new Set([...(current.badges ?? []), ...(choice.forceCareerBadge ? [choice.forceCareerBadge] : [])])]
       const personalMilestones = [...(current.personalMilestones ?? [])]
       if (choice.personalMilestone && !personalMilestones.includes(choice.personalMilestone)) personalMilestones.push(choice.personalMilestone)
-      const requestedRematch = choice.id === 'defeat-rematch' ? current.lastDefeatOpponent ?? null : null
-      const handlesDefeatReaction = Boolean(current.defeatReactionPending && choice.id.startsWith('defeat-'))
+      const requestedRematch = choice.nemesisRematch?.opponent
+        ?? (choice.id === 'defeat-rematch' ? current.lastDefeatOpponent ?? null : null)
+      const handlesDefeatReaction = Boolean(current.defeatReactionPending && (choice.id.startsWith('defeat-') || choice.nemesisRematch))
       let coachingArc = current.coachingArc ?? { status: 'not-started', step: 0 } as CoachingArc
       if (choice.coachingAction === 'start') coachingArc = { status: 'mentoring', step: 1, protegeName: choice.protegeName }
       if (choice.coachingAction === 'decline') coachingArc = { ...coachingArc, status: 'declined' }
@@ -5145,6 +5332,13 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         activeInjury = null
       }
 
+      const choiceCanCauseInjury = canCareerQuestionChoiceCauseInjury({
+        category: currentQuestion.category,
+        questionTitle: currentQuestion.title,
+        choiceTitle: choice.title,
+        choiceDetail: choice.detail,
+        fatigue: choice.fatigue,
+      })
       const campProjection = projectCampChoice(
         choice,
         currentCadence,
@@ -5157,6 +5351,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         current.coachTier ?? 0,
         reactionFit.modifier,
         nextAge,
+        choiceCanCauseInjury,
       )
       const rawTeamTrustDelta = tradeoff.teamTrust ?? 0
       const adjustedTeamTrustDelta = rawTeamTrustDelta >= 0
@@ -5164,10 +5359,13 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         : Math.round(rawTeamTrustDelta * careerIdentity.teamTrustPenalty)
       const monthsToScheduledFight = liveScheduledFightMonth - nextMonth
       const canSufferNewInjury = !activeInjury
+        && choiceCanCauseInjury
         && !choice.injuryTreatment
         && current.week - (current.lastInjuryMonth ?? -999) >= 12
         && monthsToScheduledFight > 0
-      if (canSufferNewInjury && Math.random() < campProjection.injuryRisk) {
+      const effectiveCampInjuryRisk = campProjection.injuryRisk
+        * getPersonalityBadgeGameplayEffects(personalityBadges).injuryRiskMultiplier
+      if (canSufferNewInjury && Math.random() < effectiveCampInjuryRisk) {
         activeInjury = createCareerInjury(nextMonth, (current.opponentSeed ?? 1) + (current.decisionCount ?? 0) * 37, 'camp')
       }
 
@@ -5196,13 +5394,17 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         takedownDefense: clamp(currentFightCampPreparation.takedownDefense + (tacticalPreparation.takedownDefense ?? 0), 0, 6),
         lowKickGameplan: clamp(currentFightCampPreparation.lowKickGameplan + (tacticalPreparation.lowKickGameplan ?? 0), 0, 6),
         opponentPlanChosen: tacticalPreparation.opponentPlanChosen ?? currentFightCampPreparation.opponentPlanChosen,
+        nemesis: choice.nemesisPreparation ?? currentFightCampPreparation.nemesis,
       }
+      const isRelocationOffer = currentQuestion.choices.some((questionChoice) => Boolean(questionChoice.relocateCountryId))
+      const relocationAccepted = Boolean(choice.relocateCountryId && choice.relocateCountryId !== current.hostCountryId)
       let nextState: CareerProgress = {
         ...current,
         phase: nextAge >= (current.retirementAge ?? retirementAge) ? 'retired' : current.phase,
         week: nextMonth,
         weeksSinceFight: current.weeksSinceFight + monthsPassed,
         scheduledFightMonth: scheduledFightAfterInjury,
+        scheduledOpponentRating: choice.nemesisRematch?.opponentRating ?? current.scheduledOpponentRating,
         pendingRematchOpponent: requestedRematch ?? calloutOpponent ?? current.pendingRematchOpponent ?? null,
         defeatReactionPending: handlesDefeatReaction ? false : current.defeatReactionPending ?? false,
         opponentAnnouncementDelay: requestedRematch || calloutOpponent ? 0 : current.opponentAnnouncementDelay,
@@ -5210,6 +5412,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         countryEventSeen: choice.relocateCountryId ? false : current.countryEventSeen || choice.id.startsWith('country-event-'),
         relocationOffersSeen: (current.relocationOffersSeen ?? 0) + (currentQuestion.choices.some((questionChoice) => Boolean(questionChoice.relocateCountryId)) ? 1 : 0),
         relocationCount: (current.relocationCount ?? 0) + (choice.relocateCountryId && choice.relocateCountryId !== current.hostCountryId ? 1 : 0),
+        relocationCooldownUntil: isRelocationOffer ? nextMonth + (relocationAccepted ? 36 : 15) : current.relocationCooldownUntil ?? 0,
         investmentVentures,
         investmentOutcomes: [...(current.investmentOutcomes ?? []), ...investmentOutcomes].slice(-12),
         hostCountryId: choice.relocateCountryId ?? current.hostCountryId,
@@ -5255,9 +5458,10 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         journal: [
           ...(choice.forcePersonalityBadge ? [`BADGE DE PERSONNALITÉ · ${choice.forcePersonalityBadge} débloqué automatiquement.`] : []),
           ...(requestedRematch ? [`REVANCHE CONFIRMÉE · ${requestedRematch.name} sera bien le prochain adversaire.`] : []),
+          ...(choice.nemesisPreparation ? [`CAMP ANTI-NÉMÉSIS · ${choice.nemesisPreparation.destination}. Le plan ${fightPlanLabels[choice.nemesisPreparation.plan]} recevra +${choice.nemesisPreparation.scoreBonus} contre ${choice.nemesisPreparation.opponentName} et augmentera les chances de finition de ${Math.round(choice.nemesisPreparation.finishChanceBonus * 100)} points.`] : []),
           ...(calloutOpponent ? [`RIVALITÉ CONCRÈTE · ${calloutOpponent.name}, ${calloutOpponent.record}, devient la prochaine opposition visée.`] : []),
           ...(activeInjury?.diagnosedMonth === nextMonth ? [`BLESSURE · ${activeInjury.name}. Un choix médical sera obligatoire avant de poursuivre normalement le camp.`] : []),
-          ...(campProjection.extraFatigue > 0 ? [`CHARGE CUMULÉE · Les gains de préparation ajoutent ${campProjection.extraFatigue} points de fatigue supplémentaires. Risque de blessure ${getInjuryRiskLabel(campProjection.injuryRisk)}.`] : []),
+          ...(campProjection.extraFatigue > 0 && choiceCanCauseInjury ? [`CHARGE CUMULÉE · Les gains de préparation ajoutent ${campProjection.extraFatigue} points de fatigue supplémentaires. Risque de blessure ${getInjuryRiskLabel(effectiveCampInjuryRisk)}.`] : []),
           ...(choice.injuryTreatment === 'full-care' ? [`SOINS COMPLETS · Retour estimé en ${getCareerCalendar(activeInjury?.recoveryUntil ?? nextMonth).label}. Le combat est reporté.`] : []),
           ...(choice.injuryTreatment === 'managed' ? [`CAMP ADAPTÉ · La blessure reste active avec une pénalité réduite jusqu’au retour médical.`] : []),
           ...(choice.injuryTreatment === 'ignore' ? [`RISQUE MÉDICAL · La blessure est cachée. Le combat reste au calendrier avec une forte pénalité.`] : []),
@@ -5785,6 +5989,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       }
       const personalityGameplay = getPersonalityBadgeGameplayEffects(current.personalityBadges ?? [])
       const matchupBonus = getScenarioMatchupModifier(scenario, fight, currentDomains) + (choice === 'adverse' ? personalityGameplay.tacticalChoiceBonus : 0)
+      const nemesisPlanBonus = choice === 'adverse'
+        ? getNemesisPlanBonus(fight.tacticalPreparation?.nemesis, fight.opponent, plan)
+        : { active: false, score: 0, finishChance: 0 }
       const profileFightModifiers = getMmaProfileFightModifiers(current.traits, plan, fight.round, fight.totalRounds)
       let unexpectedModifier = 0
       let event: string | undefined
@@ -5818,14 +6025,14 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           badgeNote = `BADGE ACTIF · ${badgeName} réduit légèrement le risque de ce choix.`
         } else {
           const previousProgress = badgeProgress[badgeName] ?? 0
-          const nextProgress = Math.min(3, previousProgress + 1 + (positiveChaosEvent ? 1 : 0))
+          const nextProgress = Math.min(MMA_STYLE_BADGE_UNLOCK_PROGRESS, previousProgress + 1 + (positiveChaosEvent ? 1 : 0))
           badgeProgress[badgeName] = nextProgress
-          if (nextProgress >= 3) {
+          if (nextProgress >= MMA_STYLE_BADGE_UNLOCK_PROGRESS) {
             badges.push(badgeName)
             badgeWasUnlocked = true
             badgeNote = `BADGE DÉBLOQUÉ · ${badgeName}`
           } else {
-            badgeNote = `PROGRESSION BADGE · ${badgeName} ${nextProgress}/3`
+            badgeNote = `PROGRESSION BADGE · ${badgeName} ${nextProgress}/${MMA_STYLE_BADGE_UNLOCK_PROGRESS}`
           }
         }
       }
@@ -5833,7 +6040,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const losingStreakPenalty = Math.min(1.6, getTrailingLosses(current.recentResults ?? []) * .45 * personalityGameplay.losingStreakPenaltyMultiplier)
       const staffModifier = clamp(((current.teamTrust ?? 65) - 65) * .025, -1.25, 1.5)
       const mentalModifier = (current.traits.confidence - 50) * .04 + staffModifier - losingStreakPenalty
-      const readinessModifier = clamp((current.readiness - 70) * .12, -9, 4)
+      const readinessModifier = clamp((current.readiness - 70) * .08, -7, 3)
       const fatigueModifier = -Math.max(0, current.fatigue - 35) * .05
       const lateRoundFatiguePenalty = Math.max(0, current.fatigue - 45) * .012 * fight.round
       const legDamageModifier = (fight.opponentLegDamage ?? 0) * (fight.archetype === 'Lutteur' ? 1 : .65)
@@ -5842,7 +6049,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const playerRandomSpan = scenario.volatility * (choice === 'chaos' ? 1 : .5 + eliteCompleteness * .55)
       const opponentRandomSpan = 6 + eliteCompleteness * 10
       const underdogScoreBonus = fight.opponentRating > getOverall(current.traits) ? personalityGameplay.underdogScoreBonus : 0
-      const playerScore = planScores[plan] + scenario.modifier + matchupBonus + profileFightModifiers.scoreModifier + underdogScoreBonus + unexpectedModifier + mentalModifier + readinessModifier + fatigueModifier - lateRoundFatiguePenalty + accumulatedDamageModifier - (current.activeInjury?.fightPenalty ?? 0) + (fight.playerEnergy - 70) * 0.08 + (Math.random() - .5) * playerRandomSpan
+      const playerScore = planScores[plan] + scenario.modifier + matchupBonus + nemesisPlanBonus.score + profileFightModifiers.scoreModifier + underdogScoreBonus + unexpectedModifier + mentalModifier + readinessModifier + fatigueModifier - lateRoundFatiguePenalty + accumulatedDamageModifier - (current.activeInjury?.fightPenalty ?? 0) + (fight.playerEnergy - 70) * 0.08 + (Math.random() - .5) * playerRandomSpan
       const opponentScore = fight.opponentRating - accumulatedDamageModifier * .7 + (fight.opponentEnergy - 70) * 0.08 + (Math.random() - .5) * opponentRandomSpan
       const margin = playerScore - opponentScore
       const wonRound = margin >= 0
@@ -5854,7 +6061,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         : condensedFight
           ? `${scenario.title} ne tient pas sur la durée. ${fight.opponent} trouve les réponses et prend le combat.`
           : `${scenario.title} échoue. L’exécution ne suffit pas et ${fight.opponent} prend le round.`
-      const tacticalExplanation = matchupBonus >= 4
+      const tacticalExplanation = nemesisPlanBonus.active
+        ? ` Le camp anti-${fight.opponent} déclenche pleinement le plan préparé (+${nemesisPlanBonus.score}).`
+        : matchupBonus >= 4
         ? ' La lecture du match-up crée un avantage net.'
         : matchupBonus <= -3
           ? ' Ce choix entre directement dans la zone forte de l’adversaire.'
@@ -5892,7 +6101,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const badgeFinishBonus = choice === 'chaos' && badgeAlreadyUnlocked && styleBadgeEffect.chaosPlans.includes(plan)
         ? styleBadgeEffect.finishChanceBonus
         : 0
-      const standardFinishChance = Math.min(.55, getMmaStandardFinishChance(plan, margin, current.traits, physical.weightClass.limitKg) + badgeFinishBonus)
+      const standardFinishChance = Math.min(.7, Math.min(.55, getMmaStandardFinishChance(plan, margin, current.traits, physical.weightClass.limitKg) + badgeFinishBonus) + nemesisPlanBonus.finishChance)
       const spectacularFinishChance = scenario.spectacular && wonRound ? Math.min(.58, .3 + Math.max(0, margin) / 80) : 0
       const medicalFinishChance = scenario.injuryAttack && opponentCut && wonRound ? .28 + Math.min(.25, Math.max(0, margin) / 70) : 0
       const attritionFinishChance = scenario.techniqueId === 'attack-damaged-leg' && opponentLegDamage >= 5 && wonRound ? .32 : 0
@@ -6135,6 +6344,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       let utcRecentResults = [...(current.utcRecentResults ?? [])]
       let titleShotBlockedUntil = current.titleShotBlockedUntil ?? 0
       let gflReentryBlockedUntil = current.gflReentryBlockedUntil ?? 0
+      let utcApproachCooldownUntil = current.utcApproachCooldownUntil ?? 0
+      let utcRecruitmentAttempts = current.utcRecruitmentAttempts ?? 0
+      let lastUtcDossierRejectionMonth = current.lastUtcDossierRejectionMonth ?? -999
       let regionalRebuildFailures = current.regionalRebuildFailures ?? 0
       let forcedRetirementReason = current.forcedRetirementReason ?? null
       const contractJournal: string[] = []
@@ -6336,11 +6548,15 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         if (won) utcWins += 1
         const nextRank = getPlayerUtcRank(utcRankingPoints)
         const hasPromisingProspect = badges.includes(promisingProspectBadge)
-        if (won && isUtcTitleShotEligible(nextRank, utcRecentResults, getProfessionalWinRate(record), getOverall(traits), current.week, titleShotBlockedUntil, hasPromisingProspect)) {
+        const hasEliteSpecialty = hasEliteMmaSpecialty(style.id, traits, 'utc')
+        const titleEvaluationOverall = getOverall(traits)
+        if (won && isUtcTitleShotEligible(nextRank, utcRecentResults, getProfessionalWinRate(record), titleEvaluationOverall, current.week, titleShotBlockedUntil, hasPromisingProspect, hasEliteSpecialty)) {
           stageIndex = 7
           contractJournal.push(hasPromisingProspect
             ? 'PLACE #1 CONFIRMÉE · Le statut Pépite prometteuse transforme deux victoires UTC consécutives en chance anticipée pour la ceinture.'
-            : 'PLACE #1 CONFIRMÉE · Trois victoires UTC consécutives, au moins 80 % de victoires professionnelles et un niveau 88+ ouvrent la rare fenêtre pour la ceinture.')
+            : hasEliteSpecialty
+              ? 'PLACE #1 CONFIRMÉE · Deux victoires sur les trois derniers combats UTC, au moins 72 % de victoires professionnelles et une spécialité réellement élite ouvrent la chance au titre malgré un overall plus comprimé.'
+              : 'PLACE #1 CONFIRMÉE · Deux victoires sur les trois derniers combats UTC, au moins 72 % de victoires professionnelles et un niveau 85+ ouvrent la fenêtre pour la ceinture.')
         } else if (won) {
           contractJournal.push(nextRank
             ? `Classement UTC : progression vers la place #${nextRank} (${utcRankingPoints}/32 points).`
@@ -6354,8 +6570,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       if (current.stageIndex === 7 && !won && !isBmfFight) {
         stageIndex = 6
         utcRankingPoints = 20
-        titleShotBlockedUntil = current.week + 18
-        contractJournal.push(`Le combat pour la ceinture est perdu : retour #${getPlayerUtcRank(utcRankingPoints) ?? 7} et nouvelle série de trois victoires obligatoire après dix-huit mois de blocage.`)
+        titleShotBlockedUntil = current.week + 12
+        contractJournal.push(`Le combat pour la ceinture est perdu : retour #${getPlayerUtcRank(utcRankingPoints) ?? 7} et nouvelle série qualificative obligatoire après douze mois de blocage.`)
       }
       if (current.stageIndex === 7 && won && fight.championshipLeague === 'utc' && !fight.titleDefense && !isBmfFight) {
         stageIndex = 8
@@ -6410,7 +6626,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         const recruitmentDecision = evaluateUtcRecruitment({
           professionalWins: record.proWins,
           professionalLosses: record.proLosses,
-          overall: getOverall(traits),
+          overall: getOverall(traits) - (style.id === 'mma-school' ? 1 : 0),
           notoriety: traits.notoriety,
           gflRank: nextGflRank,
           isGflChampion: gflChampionAfterFight,
@@ -6420,10 +6636,12 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           gflFinishes,
           gflRecentResults,
           hasPromisingProspectBadge: badges.includes(promisingProspectBadge),
+          hasEliteSpecialty: hasEliteMmaSpecialty(style.id, traits, 'utc'),
           age: getCareerAge(identity.age, current.week),
           currentMonth: current.week,
           utcReentryBlockedUntil: current.utcReentryBlockedUntil,
-          utcApproachCooldownUntil: current.utcApproachCooldownUntil,
+          utcApproachCooldownUntil,
+          recruitmentAttempts: utcRecruitmentAttempts,
         })
         logUtcRecruitmentDecision(recruitmentDecision)
 
@@ -6461,6 +6679,12 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           }
           contractJournal.push(`APPROCHE UTC · ${routeLabel.toUpperCase()} · dossier validé après ${updatedContract.completed} combats GFL.`)
         } else if (updatedContract.completed >= updatedContract.totalFights) {
+          const dossierReviewed = current.week >= utcApproachCooldownUntil
+          if (dossierReviewed) {
+            utcRecruitmentAttempts += 1
+            lastUtcDossierRejectionMonth = current.week
+            utcApproachCooldownUntil = current.week + Math.min(60, 18 + Math.max(0, utcRecruitmentAttempts - 1) * 12)
+          }
           if (updatedContract.wins >= 3) {
             const renewalChampion = gflChampionAfterFight
             pendingContractOffer = {
@@ -6479,7 +6703,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             const blockingReason = recruitmentDecision.blockers.length > 0
               ? recruitmentDecision.blockers.join(', ')
               : 'aucune route sportive, spectaculaire ou médiatique validée'
-            contractJournal.push(`Le bilan est positif, mais l’UTC ne valide pas encore le dossier (${blockingReason}). La GFL propose un nouveau contrat.`)
+            contractJournal.push(dossierReviewed
+              ? `Le bilan est positif, mais l’UTC ne valide pas encore le dossier (${blockingReason}). La GFL propose un nouveau contrat.`
+              : `Le bilan est positif, mais le délai imposé après le précédent refus UTC court encore. La GFL propose un nouveau contrat sans déposer un nouveau dossier.`)
           } else {
             stageIndex = 4
             gflRankingPoints = 0
@@ -6806,6 +7032,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         titleShotBlockedUntil,
         activeLeagueTitle,
         gflReentryBlockedUntil,
+        utcApproachCooldownUntil,
+        utcRecruitmentAttempts,
+        lastUtcDossierRejectionMonth,
         recentResults: [...(current.recentResults ?? []), won ? 'W' as const : 'L' as const].slice(-5),
         stageIndex,
         activeContract: nextActiveContract,
@@ -7536,7 +7765,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       ) : progress.phase === 'fight' && progress.activeFight ? (
         <FightScreen fight={progress.activeFight} identity={identity} nickname={progress.fighterNickname} domains={domains} styleId={style.id} badges={progress.badges ?? []} onPlan={playRound} />
       ) : progress.phase === 'result' && progress.lastResult && progress.activeFight ? (
-        <ResultScreen identity={identity} nickname={progress.fighterNickname} result={progress.lastResult} rounds={progress.activeFight.rounds} format={progress.activeFight.format ?? (progress.activeFight.totalRounds === 1 ? 'condensed' : progress.activeFight.totalRounds === 5 ? 'title' : 'major')} onContinue={returnToGym} />
+        <ResultScreen identity={identity} nickname={progress.fighterNickname} result={progress.lastResult} rounds={progress.activeFight.rounds} format={progress.activeFight.format ?? (progress.activeFight.totalRounds === 1 ? 'condensed' : progress.activeFight.totalRounds === 5 ? 'title' : 'major')} controversy={progress.controversy ?? 0} followerCount={progress.followers ?? getFollowerCount(progress.traits.notoriety)} onContinue={returnToGym} />
       ) : (
         <div className="mma-dashboard">
           <section className={`mma-main-panel career-question-${questionCategorySlug}${showFinancialNarrativeVisual ? ' has-wealth-scene' : ''}`}>
@@ -7757,22 +7986,53 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                   </div>
                 </div>
 
-                <div className={`mma-camp-question question-${questionCategorySlug}`}>
-                  <p>{currentQuestion.prompt}</p>
-                  <div>
-                    {currentQuestion.choices.map((choice) => {
-                      const unavailable = (choice.money ?? 0) < 0 && finances.cash < Math.abs(choice.money ?? 0)
-                      const choiceTone = getChoiceTone(choice, currentQuestion.choices)
-                      return (
-                        <button type="button" className={`choice-tone-${choiceTone.tone}`} key={choice.id} onClick={() => answerCampQuestion(choice)} disabled={unavailable || Boolean(pendingContractOffer)}>
-                          <i className="mma-choice-tone">{choiceTone.label}</i>
-                          <strong>{choice.title}</strong>
-                          {unavailable ? <em>Indisponible</em> : null}
-                        </button>
-                      )
-                    })}
+                {currentQuestion.category === 'Média' ? (
+                  <>
+                    <MediaEventPost
+                      question={currentQuestion}
+                      opponentName={mediaRivalProfile.name}
+                      fighterName={formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname)}
+                      seed={(progress.opponentSeed ?? 1) + (progress.decisionCount ?? 0) * 37}
+                      followerCount={progress.followers ?? getFollowerCount(notoriety)}
+                    />
+                    <MediaStoryInsert
+                      question={currentQuestion}
+                      opponentName={mediaRivalProfile.name}
+                      fighterName={formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname)}
+                      winChance={estimatedWinChance}
+                      seed={(progress.opponentSeed ?? 1) + (progress.decisionCount ?? 0) * 43}
+                    />
+                  </>
+                ) : null}
+
+                {currentQuestion.category === 'Média' ? (
+                  <MediaReplyThread
+                    question={currentQuestion}
+                    fighterName={formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname)}
+                    cash={finances.cash}
+                    disabled={Boolean(pendingContractOffer)}
+                    onChoose={answerCampQuestion}
+                  />
+                ) : (
+                  <div className={`mma-camp-question question-${questionCategorySlug}${isNemesisCampQuestion ? ' mma-nemesis-camp-question' : ''}`}>
+                    <p>{currentQuestion.prompt}</p>
+                    <div>
+                      {currentQuestion.choices.map((choice) => {
+                        const unavailable = ((choice.money ?? 0) < 0 && finances.cash < Math.abs(choice.money ?? 0)) || finances.cash < (choice.minimumCash ?? 0)
+                        const choiceTone = getChoiceTone(choice, currentQuestion.choices)
+                        return (
+                          <button type="button" className={`choice-tone-${choiceTone.tone}`} key={choice.id} onClick={() => answerCampQuestion(choice)} disabled={unavailable || Boolean(pendingContractOffer)}>
+                            <i className="mma-choice-tone">{choiceTone.label}</i>
+                            <strong>{choice.title}</strong>
+                            {isNemesisCampQuestion ? <span className="mma-nemesis-choice-detail">{choice.detail}</span> : null}
+                            {isNemesisCampQuestion ? <small className="mma-nemesis-choice-gains">{Object.entries(choice.effects ?? {}).filter(([, gain]) => (gain ?? 0) > 0).map(([trait, gain]) => `${traitLabelsForTradeoff[trait as TraitKey]} +${gain}`).join(' · ')}</small> : null}
+                            {unavailable ? <em>Indisponible</em> : null}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
               </>
             )}
 
@@ -7932,7 +8192,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                   {(progress.personalityBadges ?? []).length === 0 && activeCareerBadgeDefinitions.length === 0 ? (
                     <>
                       <strong>Aucun avantage de badge actif</strong>
-                      <span>{getStyleBadge(style.id)} · {progress.badgeProgress?.[getStyleBadge(style.id)] ?? 0}/3</span>
+                      <span>{getStyleBadge(style.id)} · {progress.badgeProgress?.[getStyleBadge(style.id)] ?? 0}/{MMA_STYLE_BADGE_UNLOCK_PROGRESS}</span>
                     </>
                   ) : null}
                   <small>PALMARÈS HONORIFIQUE</small>
@@ -7957,7 +8217,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                   {utcRankingNames.map((name, index) => {
                     const rank = index + 1
                     const isPlayer = displayedUtcRank === rank
-                    return <li className={isPlayer ? 'player' : ''} key={rank}><b>{rank}</b><span>{isPlayer ? formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname) : name}</span><small>{72 + (15 - index) * 2}</small></li>
+                    const isOpponent = !isPlayer && rankedDisplayOpponent?.ranking === rank
+                    return <li className={isPlayer ? 'player' : isOpponent ? 'opponent' : ''} key={rank}><b>{rank}</b><span>{isPlayer ? formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname) : isOpponent ? rankedDisplayOpponent.name : name}</span><small>{isOpponent ? 'OFFRE' : 72 + (15 - index) * 2}</small></li>
                   })}
                 </ol>
               </div>
@@ -7969,7 +8230,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                   {gflRankingNames.map((name, index) => {
                     const rank = index + 1
                     const isPlayer = displayedGflRank === rank
-                    return <li className={isPlayer ? 'player' : ''} key={rank}><b>{rank}</b><span>{isPlayer ? formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname) : name}</span><small>{66 + (15 - index) * 2}</small></li>
+                    const isOpponent = !isPlayer && rankedDisplayOpponent?.ranking === rank
+                    return <li className={isPlayer ? 'player' : isOpponent ? 'opponent' : ''} key={rank}><b>{rank}</b><span>{isPlayer ? formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname) : isOpponent ? rankedDisplayOpponent.name : name}</span><small>{isOpponent ? 'OFFRE' : 66 + (15 - index) * 2}</small></li>
                   })}
                 </ol>
               </div>
@@ -7981,7 +8243,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                   {privateRankingNames.map((name, index) => {
                     const rank = index + 1
                     const isPlayer = displayedPrivateRank === rank
-                    return <li className={isPlayer ? 'player' : ''} key={rank}><b>{rank}</b><span>{isPlayer ? formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname) : name}</span><small>{56 + (15 - index) * 2}</small></li>
+                    const isOpponent = !isPlayer && rankedDisplayOpponent?.ranking === rank
+                    return <li className={isPlayer ? 'player' : isOpponent ? 'opponent' : ''} key={rank}><b>{rank}</b><span>{isPlayer ? formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname) : isOpponent ? rankedDisplayOpponent.name : name}</span><small>{isOpponent ? 'OFFRE' : 56 + (15 - index) * 2}</small></li>
                   })}
                 </ol>
               </div>
@@ -8521,7 +8784,7 @@ function CoachOfferCard({ currentCoachName, currentCoachTier, offer, refusal, ca
   const currentBonuses = getMmaCoachBonuses(currentCoachTier)
   const proposedBonuses = getMmaCoachBonuses(proposedTier)
   const price = Math.abs(Math.min(0, offer.money ?? 0))
-  const unavailable = price > cash
+  const unavailable = price > cash || cash < (offer.minimumCash ?? 0)
   const gains = coachComparisonTraits.filter((trait) => (proposedBonuses[trait] ?? 0) > (currentBonuses[trait] ?? 0))
   const losses = coachComparisonTraits.filter((trait) => (proposedBonuses[trait] ?? 0) < (currentBonuses[trait] ?? 0))
 
@@ -8582,10 +8845,60 @@ function CoachOfferCard({ currentCoachName, currentCoachTier, offer, refusal, ca
 }
 
 function BadgeTooltip({ title, description, tone = 'active' }: { title: string; description: string; tone?: 'active' | 'honorific' | 'locked' }) {
+  const triggerRef = useRef<HTMLSpanElement>(null)
+  const tooltipId = useId()
+  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; width: number; placement: 'top' | 'bottom' } | null>(null)
+
+  const updatePosition = () => {
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const rect = trigger.getBoundingClientRect()
+    const viewportPadding = 12
+    const width = Math.min(280, window.innerWidth - viewportPadding * 2)
+    const centeredLeft = rect.left + rect.width / 2 - width / 2
+    const left = Math.max(viewportPadding, Math.min(centeredLeft, window.innerWidth - width - viewportPadding))
+    const placement = rect.top >= 120 ? 'top' : 'bottom'
+    setPosition(placement === 'top'
+      ? { left, bottom: window.innerHeight - rect.top + 8, width, placement }
+      : { left, top: rect.bottom + 8, width, placement })
+  }
+
+  useEffect(() => {
+    if (!position) return
+    const reposition = () => updatePosition()
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, true)
+    return () => {
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+    }
+  }, [position !== null])
+
   return (
-    <span className={`mma-badge-tooltip badge-${tone}`} tabIndex={0}>
+    <span
+      ref={triggerRef}
+      className={`mma-badge-tooltip badge-${tone}`}
+      tabIndex={0}
+      aria-describedby={position ? tooltipId : undefined}
+      onMouseEnter={updatePosition}
+      onMouseLeave={() => setPosition(null)}
+      onFocus={updatePosition}
+      onBlur={() => setPosition(null)}
+      onKeyDown={(event) => { if (event.key === 'Escape') setPosition(null) }}
+    >
       <b>{tone === 'honorific' ? '◇' : tone === 'locked' ? '◈' : '◆'} {title}</b>
-      <span role="tooltip">{description}</span>
+      {position && typeof document !== 'undefined' ? createPortal(
+        <span
+          id={tooltipId}
+          role="tooltip"
+          className={`mma-badge-tooltip-popover placement-${position.placement}`}
+          style={{ left: position.left, top: position.top, bottom: position.bottom, width: position.width }}
+        >
+          <strong>{title}</strong>
+          <span>{description}</span>
+        </span>,
+        document.body,
+      ) : null}
     </span>
   )
 }
@@ -8636,7 +8949,7 @@ function FighterProfileRail({ traits, coachTier, coachName, countryId, styleId, 
         <div>
           {personalityBadges.slice(0, MAX_ACTIVE_PERSONALITY_BADGES).map((badge) => <BadgeTooltip key={`personality-${badge}`} title={badge} description={getPersonalityBadgeImpact(badge)} />)}
           {activeCareerBadges.map((badge) => <BadgeTooltip key={`career-${badge.title}`} title={badge.title} description={badge.description} />)}
-          {!styleBadgeUnlocked ? <BadgeTooltip tone="locked" title={`${styleBadge.title} · ${badgeProgress[styleBadge.title] ?? 0}/3`} description={`À DÉBLOQUER · ${styleBadge.description.replace(/^ACTIF · /, '')} Encore ${Math.max(0, 3 - (badgeProgress[styleBadge.title] ?? 0))} improvisation(s) réussie(s) avant déblocage.`} /> : null}
+          {!styleBadgeUnlocked ? <BadgeTooltip tone="locked" title={`${styleBadge.title} · ${badgeProgress[styleBadge.title] ?? 0}/${MMA_STYLE_BADGE_UNLOCK_PROGRESS}`} description={`À DÉBLOQUER · ${styleBadge.description.replace(/^ACTIF · /, '')} Encore ${Math.max(0, MMA_STYLE_BADGE_UNLOCK_PROGRESS - (badgeProgress[styleBadge.title] ?? 0))} improvisation(s) réussie(s) avant déblocage.`} /> : null}
           {personalityBadges.length === 0 && activeCareerBadges.length === 0 && styleBadgeUnlocked ? <span className="mma-no-badge">Aucun bonus actif.</span> : null}
         </div>
       </section>
@@ -8653,6 +8966,229 @@ function FighterProfileRail({ traits, coachTier, coachName, countryId, styleId, 
 function ResourceBar({ label, value, danger = false }: { label: string; value: number; danger?: boolean }) {
   return (
     <div><span>{label}<b>{Math.round(value)}%</b></span><i><b className={danger ? 'danger' : ''} style={{ width: `${value}%` }} /></i></div>
+  )
+}
+
+interface MediaPostPresentation {
+  author: string
+  handle: string
+  avatar: string
+  message: string
+  context: string
+  tone: 'rival' | 'news' | 'rumor' | 'broadcast'
+}
+
+function getMediaHandle(name: string) {
+  const normalized = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '').toLowerCase()
+  return `@${normalized.slice(0, 20) || 'fightfeed'}`
+}
+
+function getMediaAvatar(name: string) {
+  return name.split(/\s+/).filter(Boolean).map((part) => part.replace(/[^\p{L}\p{N}]/gu, '')[0]).filter(Boolean).join('').slice(0, 2).toUpperCase() || 'FF'
+}
+
+function getMediaPostPresentation(question: CampQuestion, opponentName: string, fighterName: string): MediaPostPresentation {
+  const subject = `${question.title} ${question.prompt}`.toLocaleLowerCase('fr')
+  const fighterLastName = fighterName.split(' ').at(-1) ?? fighterName
+
+  if (/rival|adversaire|provo|défi|conférence de presse/.test(subject)) {
+    return {
+      author: opponentName,
+      handle: getMediaHandle(opponentName),
+      avatar: getMediaAvatar(opponentName),
+      message: `« ${fighterLastName} choisit ses adversaires et protège sa place. Moi, je suis prêt maintenant. Qu’il signe le combat ou qu’il arrête de parler. »`,
+      context: `LA DIVISION RÉAGIT · ${opponentName.toUpperCase()} VOUS INTERPELLE`,
+      tone: 'rival',
+    }
+  }
+
+  if (/retraite|rumeur/.test(subject)) {
+    return {
+      author: 'Fight Feed Alertes',
+      handle: '@fightfeedalertes',
+      avatar: 'FF',
+      message: `RUMEUR — L’entourage de ${fighterName} évoquerait une possible retraite après le prochain combat. Le camp n’a encore rien confirmé.`,
+      context: 'SUJET TENDANCE · VOTRE AVENIR DEVIENT PUBLIC',
+      tone: 'rumor',
+    }
+  }
+
+  if (/podcast|émission|plateau|portrait|interview|chaîne|média local/.test(subject)) {
+    return {
+      author: 'Fight Feed Studio',
+      handle: '@fightfeedstudio',
+      avatar: 'FS',
+      message: `${fighterName} sera notre invité. Parcours, argent, rivalités et coulisses du camp : aucune question ne sera écartée.`,
+      context: 'ANNONCE MÉDIA · VOTRE IMAGE SORT DE LA CAGE',
+      tone: 'broadcast',
+    }
+  }
+
+  return {
+    author: 'Fight Feed MMA',
+    handle: '@fightfeedmma',
+    avatar: 'FF',
+    message: `${question.title} — ${fighterName} doit maintenant reprendre le contrôle du récit. Sa prochaine déclaration sera scrutée par toute la communauté MMA.`,
+    context: 'FIL D’ACTUALITÉ · LA PRESSION MÉDIATIQUE MONTE',
+    tone: question.title.toLocaleLowerCase('fr').includes('défaite') ? 'news' : 'broadcast',
+  }
+}
+
+function MediaEventPost({ question, opponentName, fighterName, seed, followerCount }: {
+  question: CampQuestion
+  opponentName: string
+  fighterName: string
+  seed: number
+  followerCount: number
+}) {
+  const post = getMediaPostPresentation(question, opponentName, fighterName)
+  const replies = Math.max(18, seededIndex(seed, 701, 780) + Math.round(followerCount * .00018))
+  const reposts = Math.max(34, seededIndex(seed, 709, 2_400) + Math.round(followerCount * .0007))
+  const likes = Math.max(120, seededIndex(seed, 719, 9_800) + Math.round(followerCount * .003))
+  const views = Math.max(likes * 12, Math.round(followerCount * (1.2 + seededIndex(seed, 727, 90) / 100)))
+
+  return (
+    <section className={`mma-media-event-post post-${post.tone}`} aria-label={`Publication de ${post.author}`}>
+      <div className="mma-media-network"><span>FIGHT</span><b>FEED</b><small>EN DIRECT</small></div>
+      <article>
+        <header>
+          <span className="mma-media-avatar" aria-hidden="true">{post.avatar}</span>
+          <div><strong>{post.author} <i aria-label="Compte vérifié">✓</i></strong><small>{post.handle} · maintenant</small></div>
+          <b aria-hidden="true">•••</b>
+        </header>
+        <p>{post.message}</p>
+        <footer aria-label="Engagement de la publication">
+          <span>↩ <b>{formatFollowerCount(replies)}</b></span>
+          <span>↻ <b>{formatFollowerCount(reposts)}</b></span>
+          <span>♡ <b>{formatFollowerCount(likes)}</b></span>
+          <span>◉ <b>{formatFollowerCount(views)}</b></span>
+        </footer>
+      </article>
+      <div className="mma-media-context"><i /><span>{post.context}</span></div>
+    </section>
+  )
+}
+
+function MediaFanPoll({ fighterName, opponentName, winChance, seed }: { fighterName: string; opponentName: string; winChance: number; seed: number }) {
+  const publicShift = seededIndex(seed, 809, 17) - 8
+  const fighterVote = clamp(Math.round(winChance + publicShift), 18, 82)
+  const votes = 1_200 + seededIndex(seed, 811, 48_000)
+  return (
+    <section className="mma-media-poll" aria-label="Sondage des supporters">
+      <header><span>FIGHT FEED · SONDAGE</span><small>{formatFollowerCount(votes)} votes · clôture avant le combat</small></header>
+      <h3>Qui remportera le prochain combat ?</h3>
+      <div className="mma-media-poll-option favorite"><span>{fighterName}</span><strong>{fighterVote}%</strong><i><b style={{ width: `${fighterVote}%` }} /></i></div>
+      <div className="mma-media-poll-option"><span>{opponentName}</span><strong>{100 - fighterVote}%</strong><i><b style={{ width: `${100 - fighterVote}%` }} /></i></div>
+      <p>Le vote mesure l’opinion du public, pas l’estimation tactique du staff.</p>
+    </section>
+  )
+}
+
+function MediaBreakingNotification({ fighterName, opponentName, label = 'ALERTE COMBAT' }: { fighterName: string; opponentName: string; label?: string }) {
+  return (
+    <aside className="mma-media-breaking" role="note">
+      <span className="mma-media-breaking-icon" aria-hidden="true">FF</span>
+      <div><small>FIGHT FEED NEWS · À L’INSTANT</small><strong>{label}</strong><p>{fighterName} et {opponentName} font basculer l’actualité MMA. Les rédactions suivent désormais chaque déclaration.</p></div>
+      <time>maintenant</time>
+    </aside>
+  )
+}
+
+function MediaSponsorPost({ fighterName, won = true, controversy = 0, amount = 0 }: { fighterName: string; won?: boolean; controversy?: number; amount?: number }) {
+  const distancing = controversy >= 55
+  return (
+    <article className={`mma-media-sponsor ${distancing ? 'is-crisis' : ''}`}>
+      <header><span>AF</span><div><strong>APEX FUEL <i>✓</i></strong><small>Partenaire officiel · Publication sponsorisée</small></div><b>PARTENARIAT</b></header>
+      <p>{distancing
+        ? `Apex Fuel prend acte de la polémique autour de ${fighterName}. La campagne est suspendue dans l’attente d’éclaircissements.`
+        : won
+          ? `${fighterName} ne recule jamais. Une performance construite dans le silence, livrée sous les projecteurs. #BuiltForTheFight`
+          : `${fighterName} reviendra. Le résultat change une soirée, jamais le travail accompli. #StillStanding`}</p>
+      <footer><span>{amount > 0 ? `${formatMoney(amount)} de droits d’image` : distancing ? 'Contrat sous surveillance' : 'Campagne mondiale active'}</span><b>APEXFUEL.COM</b></footer>
+    </article>
+  )
+}
+
+function MediaLeakCard({ fighterName, opponentName, controversy = 0 }: { fighterName: string; opponentName: string; controversy?: number }) {
+  const serious = controversy >= 55
+  return (
+    <figure className={`mma-media-leak ${serious ? 'is-serious' : ''}`}>
+      <div className="mma-media-leak-shot">
+        <header><span>FIGHT ROOM</span><small>CAPTURE PARTAGÉE · SOURCE NON CONFIRMÉE</small></header>
+        <p>« {serious
+          ? `Le sponsor principal de ${fighterName} envisagerait une clause de sortie après les dernières déclarations.`
+          : `Le camp de ${opponentName} pense avoir identifié une faille dans la préparation de ${fighterName}.`} »</p>
+        <footer><span>12:47</span><i>Transféré</i></footer>
+      </div>
+      <figcaption><b>RUMEUR</b><span>La capture circule, mais Fight Feed n’a pas pu vérifier son origine.</span></figcaption>
+    </figure>
+  )
+}
+
+function MediaReactionGrid({ fighterName, opponentName, result }: { fighterName: string; opponentName: string; result: FightResult }) {
+  const decision = /décision|points/i.test(result.method)
+  const finish = /KO|TKO|soumission|limite/i.test(result.method)
+  const shortName = fighterName.split(' ').at(-1) ?? fighterName
+  const reactions = result.won
+    ? [
+        { source: '@CageCulture', mark: finish ? '💥' : '📈', text: finish ? `${shortName} vient de casser Internet.` : `${shortName} a gagné le combat des nerfs.` },
+        { source: '@MMADataLab', mark: '◫', text: decision ? `Décision logique ou vol manifeste ? Le débat est lancé.` : `La séquence finale tourne déjà en boucle.` },
+        { source: '@CornerMeme', mark: '☕', text: `${opponentName} demain matin en regardant les ralentis…` },
+      ]
+    : [
+        { source: '@CageCulture', mark: '😶', text: `La salle s’est figée. ${shortName} doit maintenant répondre.` },
+        { source: '@MMADataLab', mark: '◫', text: decision ? `Les cartes des juges vont faire parler toute la nuit.` : `Le scénario que personne n’avait anticipé.` },
+        { source: '@CornerMeme', mark: '🔁', text: `Le bouton « revanche immédiate » vient de devenir tendance.` },
+      ]
+  return (
+    <section className="mma-media-reactions" aria-label="Réactions des réseaux sociaux">
+      <header><span>LA COMMUNAUTÉ RÉAGIT</span><small>Tendances · extraits du fil public</small></header>
+      <div>{reactions.map((reaction) => <article key={reaction.source}><b aria-hidden="true">{reaction.mark}</b><p>{reaction.text}</p><small>{reaction.source} · il y a 2 min</small></article>)}</div>
+    </section>
+  )
+}
+
+function MediaStoryInsert({ question, opponentName, fighterName, winChance, seed }: { question: CampQuestion; opponentName: string; fighterName: string; winChance: number; seed: number }) {
+  const subject = `${question.title} ${question.prompt}`.toLocaleLowerCase('fr')
+  if (/rival|adversaire|provo|défi|combat/.test(subject)) return <MediaFanPoll fighterName={fighterName} opponentName={opponentName} winChance={winChance} seed={seed} />
+  if (/sponsor|marque|partenariat|campagne/.test(subject)) return <MediaSponsorPost fighterName={fighterName} />
+  if (/rumeur|fuite|retraite|capture/.test(subject)) return <MediaLeakCard fighterName={fighterName} opponentName={opponentName} />
+  return <MediaBreakingNotification fighterName={fighterName} opponentName={opponentName} label="NOUVELLE SÉQUENCE MÉDIATIQUE" />
+}
+
+function MediaReplyThread({ question, fighterName, cash, disabled, onChoose }: { question: CampQuestion; fighterName: string; cash: number; disabled: boolean; onChoose: (choice: CampQuestionChoice) => void }) {
+  return (
+    <section className="mma-media-reply-thread">
+      <header><span className="mma-media-avatar">{getMediaAvatar(fighterName)}</span><div><small>RÉPONDRE EN TANT QUE</small><strong>{fighterName} <i>✓</i></strong></div></header>
+      <p>{question.prompt}</p>
+      <div className="mma-media-reply-options">
+        {question.choices.map((choice) => {
+          const unavailable = ((choice.money ?? 0) < 0 && cash < Math.abs(choice.money ?? 0)) || cash < (choice.minimumCash ?? 0)
+          const choiceTone = getChoiceTone(choice, question.choices)
+          return (
+            <button type="button" className={`choice-tone-${choiceTone.tone}`} key={choice.id} onClick={() => onChoose(choice)} disabled={unavailable || disabled}>
+              <span className="mma-reply-line" aria-hidden="true" />
+              <i>{choiceTone.label}</i><strong>{choice.title}</strong><small>Publier cette réponse →</small>
+              {unavailable ? <em>Trésorerie insuffisante</em> : null}
+            </button>
+          )
+        })}
+      </div>
+      <footer>Chaque réponse modifie réellement votre image, votre relation avec le staff et parfois le prochain combat.</footer>
+    </section>
+  )
+}
+
+function PostFightMediaWall({ fighterName, result, controversy, followerCount }: { fighterName: string; result: FightResult; controversy: number; followerCount: number }) {
+  const showLeak = controversy >= 40 || !result.won || /décision|points/i.test(result.method)
+  return (
+    <section className="mma-postfight-media">
+      <header><span>FIGHT FEED · APRÈS-COMBAT</span><strong>{formatFollowerCount(followerCount)} abonnés suivent les réactions en direct</strong></header>
+      <MediaBreakingNotification fighterName={fighterName} opponentName={result.opponent} label={result.won ? 'RÉSULTAT CONFIRMÉ' : 'COUP DE TONNERRE'} />
+      {(result.sponsorEarned ?? 0) > 0 || controversy >= 55 ? <MediaSponsorPost fighterName={fighterName} won={result.won} controversy={controversy} amount={result.sponsorEarned ?? 0} /> : null}
+      {showLeak ? <MediaLeakCard fighterName={fighterName} opponentName={result.opponent} controversy={controversy} /> : null}
+      <MediaReactionGrid fighterName={fighterName} opponentName={result.opponent} result={result} />
+    </section>
   )
 }
 
@@ -8684,6 +9220,9 @@ function FightScreen({ fight, identity, nickname, domains, styleId, badges, onPl
         <small>LECTURE DU COIN</small>
         <p>{getOpponentScoutHint(fight.archetype)}</p>
         {fight.archetype === 'Lutteur' ? <span>Camp anti-lutte · défense {Math.round(fight.tacticalPreparation?.takedownDefense ?? 0)}/6 · low kicks {Math.round(fight.tacticalPreparation?.lowKickGameplan ?? 0)}/6</span> : null}
+        {fight.tacticalPreparation?.nemesis && getNemesisPlanBonus(fight.tacticalPreparation.nemesis, fight.opponent, fight.tacticalPreparation.nemesis.plan).score > 0 ? (
+          <span>CAMP ANTI-NÉMÉSIS · {fight.tacticalPreparation.nemesis.destination} · bonus maximal avec le plan {fightPlanLabels[fight.tacticalPreparation.nemesis.plan]} (+{fight.tacticalPreparation.nemesis.scoreBonus} et +{Math.round(fight.tacticalPreparation.nemesis.finishChanceBonus * 100)} pts de finition)</span>
+        ) : null}
         {(fight.eliteCompleteness ?? 0) >= .7 ? <span>ADVERSAIRE TRÈS COMPLET · les avantages tactiques sont réduits et l’incertitude augmente.</span> : null}
       </div>
       {fight.rounds.length > 0 ? (
@@ -8738,8 +9277,9 @@ function NightclubFightResult({ identity, fight, onContinue }: { identity: Fight
   )
 }
 
-function ResultScreen({ identity, nickname, result, rounds, format, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; format: FightFormat; onContinue: () => void }) {
-  if (result.championshipWon) return <ChampionshipVictoryScreen identity={identity} nickname={nickname} result={result} rounds={rounds} onContinue={onContinue} />
+function ResultScreen({ identity, nickname, result, rounds, format, controversy, followerCount, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; format: FightFormat; controversy: number; followerCount: number; onContinue: () => void }) {
+  const fighterName = formatFighterName(identity.firstName, identity.lastName, nickname)
+  if (result.championshipWon) return <ChampionshipVictoryScreen identity={identity} nickname={nickname} result={result} rounds={rounds} controversy={controversy} followerCount={followerCount} onContinue={onContinue} />
   return (
     <section className={`mma-result-screen ${result.won ? 'victory' : 'defeat'}`} style={result.won ? { '--result-scene': `url(${internationalBelt})` } as CSSProperties : undefined}>
       {result.won ? <div className="mma-victory-atmosphere" aria-hidden="true"><i /><i /><i /></div> : null}
@@ -8764,6 +9304,7 @@ function ResultScreen({ identity, nickname, result, rounds, format, onContinue }
       {(result.followersGained ?? 0) > 0 ? <div className="mma-promotion"><small>AUDIENCE EN HAUSSE</small><strong>+{formatFollowerCount(result.followersGained ?? 0)} abonnés</strong></div> : null}
       {(result.followersGained ?? 0) < 0 ? <div className="mma-promotion"><small>AUDIENCE EN BAISSE</small><strong>−{formatFollowerCount(Math.abs(result.followersGained ?? 0))} abonnés</strong></div> : null}
       {result.contractConsequence ? <div className="mma-promotion"><small>CONSÉQUENCE CONTRACTUELLE</small><strong>{result.contractConsequence}</strong></div> : null}
+      <PostFightMediaWall fighterName={fighterName} result={result} controversy={controversy} followerCount={followerCount} />
       <div className="mma-result-rounds">
         {rounds.map((round) => <div key={round.round}><span>{format === 'condensed' ? 'DÉCISION GLOBALE' : `ROUND ${round.round}`} · {round.won ? 'GAGNÉ' : 'PERDU'}</span><p>{round.text}</p>{round.event ? <strong>{round.event}</strong> : null}{round.badgeNote ? <small>{round.badgeNote}</small> : null}</div>)}
       </div>
@@ -8773,7 +9314,7 @@ function ResultScreen({ identity, nickname, result, rounds, format, onContinue }
   )
 }
 
-function ChampionshipVictoryScreen({ identity, nickname, result, rounds, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; onContinue: () => void }) {
+function ChampionshipVictoryScreen({ identity, nickname, result, rounds, controversy = 0, followerCount = 0, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; controversy?: number; followerCount?: number; onContinue: () => void }) {
   const isBmf = result.specialChampionshipWon === 'bmf'
   const isUtc = Boolean(result.championshipWon && /\bUTC\b/i.test(result.championshipWon))
   return (
@@ -8802,6 +9343,7 @@ function ChampionshipVictoryScreen({ identity, nickname, result, rounds, onConti
           {result.championshipLegacyEvents?.map((event) => <strong key={event}>{event}</strong>)}
         </div>
       ) : null}
+      <PostFightMediaWall fighterName={formatFighterName(identity.firstName, identity.lastName, nickname)} result={result} controversy={controversy} followerCount={followerCount} />
       {result.promotion ? <div className="mma-champion-era"><small>UNE NOUVELLE ÈRE COMMENCE</small><strong>{result.promotion}</strong></div> : null}
       <button type="button" onClick={onContinue}>Entrer dans l’ère du champion</button>
     </section>
@@ -8894,16 +9436,18 @@ export function DoubleUtcChampionPreview() {
   return <main className="mma-career mma-tier-champion"><WeightClassResultScreen identity={previewIdentity} challenge={previewChallenge} onContinue={() => window.history.back()} /></main>
 }
 
-type AnimationPreviewKind = 'decision' | 'round' | 'contract' | 'opponent' | 'language' | 'drawers'
+type AnimationPreviewKind = 'decision' | 'round' | 'contract' | 'opponent' | 'media' | 'language' | 'drawers'
 
 export function AnimationPreview({ kind }: { kind: string }) {
   const [replayKey, setReplayKey] = useState(0)
-  const previewKind = (['decision', 'round', 'contract', 'opponent', 'language', 'drawers'].includes(kind) ? kind : 'decision') as AnimationPreviewKind
+  const [mediaReplyPreview, setMediaReplyPreview] = useState('')
+  const previewKind = (['decision', 'round', 'contract', 'opponent', 'media', 'language', 'drawers'].includes(kind) ? kind : 'decision') as AnimationPreviewKind
   const titles: Record<AnimationPreviewKind, string> = {
     decision: 'Conséquences d’une décision',
     round: 'Transition entre deux rounds',
     contract: 'Proposition de contrat',
     opponent: 'Annonce du prochain adversaire',
+    media: 'Écosystème médiatique Fight Feed',
     language: 'Confirmation de langue',
     drawers: 'Ouverture du dossier de carrière',
   }
@@ -8930,6 +9474,35 @@ export function AnimationPreview({ kind }: { kind: string }) {
       <div><button type="button">Signer à l’UTC</button><button type="button" className="secondary">Rester en GFL</button></div></section></section>
   ) : previewKind === 'opponent' ? (
     <section className="mma-motion-stage"><div className="mma-fight-callout"><div className="mma-opponent-preview"><span className="mma-opponent-avatar">IK</span><div className="mma-opponent-identity"><small>PROCHAINE OPPOSITION</small><strong>Ilian Kovalenko</strong><span>Lutteur pression · 18-3</span></div><div className="mma-next-fight-date"><small>COMBAT FIXÉ</small><strong>OCTOBRE 2034</strong><span>Camp de 10 semaines</span></div></div></div></section>
+  ) : previewKind === 'media' ? (
+    <section className="mma-motion-stage mma-media-preview">
+      <MediaEventPost
+        question={{ category: 'Média', title: 'Un rival classé vous interpelle publiquement', prompt: 'Votre adversaire vous provoque et réclame votre place.', choices: [] }}
+        opponentName="Ilian Kovalenko"
+        fighterName="Jordan “The Riot” Mercier"
+        seed={2034}
+        followerCount={184_000}
+      />
+      <MediaFanPoll fighterName="Jordan “The Riot” Mercier" opponentName="Ilian Kovalenko" winChance={61} seed={2034} />
+      <MediaReplyThread
+        question={{ category: 'Média', title: 'Choisir une réplique', prompt: 'Répondre peut accroître la notoriété et la pression médiatique. Quelle image voulez-vous renvoyer ?', choices: [
+          { id: 'preview-calm', title: '« Je parlerai dans la cage. D’ici là, continue à chercher de l’attention. »', detail: 'Réponse sobre et maîtrisée.', effects: {}, fatigue: 0, readiness: 0, reaction: 'professionalism' },
+          { id: 'preview-fire', title: '« Tu as demandé mon nom. Maintenant assume la date. »', detail: 'Réplique directe qui accélère la rivalité.', effects: {}, fatigue: 0, readiness: 0, reaction: 'trash-talk' },
+          { id: 'preview-ignore', title: 'Ne rien publier et laisser le staff répondre', detail: 'Protéger le camp et couper le cycle médiatique.', effects: {}, fatigue: 0, readiness: 0, reaction: 'ambition' },
+        ] }}
+        fighterName="Jordan “The Riot” Mercier"
+        cash={250_000}
+        disabled={false}
+        onChoose={(choice) => setMediaReplyPreview(choice.title)}
+      />
+      {mediaReplyPreview ? <div className="mma-media-preview-confirmation"><span>RÉPONSE SÉLECTIONNÉE</span><strong>{mediaReplyPreview}</strong></div> : null}
+      <div className="mma-media-preview-grid">
+        <MediaBreakingNotification fighterName="Jordan “The Riot” Mercier" opponentName="Ilian Kovalenko" label="COMBAT PRINCIPAL CONFIRMÉ" />
+        <MediaSponsorPost fighterName="Jordan “The Riot” Mercier" amount={85_000} />
+        <MediaLeakCard fighterName="Jordan “The Riot” Mercier" opponentName="Ilian Kovalenko" />
+      </div>
+      <MediaReactionGrid fighterName="Jordan “The Riot” Mercier" opponentName="Ilian Kovalenko" result={{ won: true, method: 'KO · R3', opponent: 'Ilian Kovalenko', purseEarned: 420_000 }} />
+    </section>
   ) : previewKind === 'language' ? (
     <section className="mma-motion-stage"><div className="language-confirmation-backdrop"><section className="language-confirmation" role="dialog"><span>LANGUAGE · IDIOMA · LANGUE</span><h2>Recommencer la carrière ?</h2><p>Êtes-vous sûr de vouloir changer de langue ? La carrière sera remise à zéro.</p><small>Nouvelle langue : EN</small><div><button type="button" className="secondary">Annuler</button><button type="button" className="confirm">Changer de langue</button></div></section></div></section>
   ) : (
