@@ -44,13 +44,13 @@ const specialtyDefinitions: Record<string, SpecialtyDefinition> = {
   wrestling: {
     specialty: 'ground',
     label: 'Lutte',
-    effects: { grappling: 9, athleticism: 3, defense: 2, fightIq: 1 },
+    effects: { wrestling: 9, athleticism: 3, defense: 2, fightIq: 1 },
     secondaryTraits: ['athleticism', 'defense'],
   },
   judo: {
     specialty: 'ground',
     label: 'Judo',
-    effects: { grappling: 5, technique: 3, athleticism: 2, defense: 1 },
+    effects: { grappling: 4, wrestling: 4, technique: 3, athleticism: 2, defense: 1 },
     secondaryTraits: ['technique', 'athleticism'],
   },
   boxing: {
@@ -149,7 +149,9 @@ export function getMmaTransitionHeritage(
   const definition = specialtyDefinitions[input.sourceStyleId]
   if (!definition) return null
 
-  const primaryTrait: TraitKey = definition.specialty === 'ground' ? 'grappling' : 'technique'
+  const primaryTrait: TraitKey = input.sourceStyleId === 'wrestling'
+    ? 'wrestling'
+    : definition.specialty === 'ground' ? 'grappling' : 'technique'
   let tier = getHeritageTier(input.sourceCareerLevelId, input.sourceRecord, input.honours)
   if (input.sourceTraits[primaryTrait] >= 88) tier = promoteTier(tier, 'world')
   else if (input.sourceTraits[primaryTrait] >= 82) tier = promoteTier(tier, 'continental')

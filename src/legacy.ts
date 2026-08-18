@@ -19,7 +19,7 @@ export interface LegacyTier {
 }
 
 const strikingTraits: TraitKey[] = ['technique', 'athleticism', 'fightIq', 'defense', 'discipline', 'composure', 'resilience', 'confidence']
-const grapplingTraits: TraitKey[] = ['technique', 'grappling', 'fightIq', 'defense', 'discipline', 'composure', 'resilience', 'confidence']
+const grapplingTraits: TraitKey[] = ['technique', 'grappling', 'wrestling', 'fightIq', 'defense', 'discipline', 'composure', 'resilience', 'confidence']
 
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.max(minimum, Math.min(maximum, value))

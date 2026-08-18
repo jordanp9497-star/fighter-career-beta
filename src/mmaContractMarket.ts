@@ -15,6 +15,11 @@ export function getMajorLeagueRefusalCooldown(league: Extract<ContractMarketLeag
   return base + Math.min(6, Math.max(0, declinedOffers) * 2)
 }
 
+/** Un Top 5 GFL en fin de contrat a sportivement mérité que l'UTC étudie son dossier. */
+export function shouldPrioritizeUtcAfterGflRenewal(gflRank: number | null, isGflChampion = false) {
+  return isGflChampion || gflRank !== null && gflRank <= 5
+}
+
 export function getAvailableContractMarketLeague(
   targetLeague: ContractMarketLeague,
   currentMonth: number,

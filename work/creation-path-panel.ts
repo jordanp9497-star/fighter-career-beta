@@ -15,6 +15,7 @@ import { calculatePersonality, getCareerIdentityModifiers, getPersonalityArchety
 import { getMmaLeagueRoute } from '../src/mmaLeagueRoutes'
 import { getWeightClasses } from '../src/physicalData'
 import { pickFighterNickname } from '../src/fighterNicknames'
+import { getMmaDomains } from '../src/mmaAttributes'
 
 type DomainKey = 'striking' | 'wrestling' | 'ground' | 'defense' | 'cardio'
 type Domains = Record<DomainKey, number>
@@ -42,15 +43,7 @@ interface GroupAggregate {
 
 const clamp = (value: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(maximum, value))
 
-function getDomains(traits: TraitScores): Domains {
-  return {
-    striking: Math.round((traits.technique * 2 + traits.athleticism + traits.defense) / 4),
-    wrestling: Math.round((traits.grappling * 2 + traits.athleticism + traits.discipline) / 4),
-    ground: Math.round((traits.grappling * 2 + traits.fightIq + traits.technique) / 4),
-    defense: Math.round((traits.defense * 2 + traits.composure + traits.fightIq) / 4),
-    cardio: Math.round((traits.athleticism + traits.resilience + traits.discipline) / 3),
-  }
-}
+const getDomains = getMmaDomains
 
 function getOverall(domains: Domains) {
   return Math.round(Object.values(domains).reduce((sum, value) => sum + value, 0) / 5)

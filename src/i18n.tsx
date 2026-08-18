@@ -355,10 +355,10 @@ export function LanguageSwitcher({ requiresCareerReset = false, onResetCareer, p
     setPendingLanguage(null)
   }
   const confirmationCopy = language === 'en'
-    ? 'Are you sure you want to change language? Your current career will be reset.'
+    ? 'Your progress is saved. Changing language will return you to the main menu.'
     : language === 'es'
-      ? '¿Seguro que quieres cambiar de idioma? La carrera actual se reiniciará.'
-      : 'Êtes-vous sûr de vouloir changer de langue ? La carrière sera remise à zéro.'
+      ? 'Tu progreso está guardado. Cambiar de idioma te llevará al menú principal.'
+      : 'Votre progression est enregistrée. Le changement de langue vous ramènera au menu principal.'
   return (
     <>
       <nav className={`language-switcher${placement === 'career' ? ' language-switcher-career' : ''}`} aria-label="Language · Idioma · Langue">
@@ -372,12 +372,12 @@ export function LanguageSwitcher({ requiresCareerReset = false, onResetCareer, p
         <div className="language-confirmation-backdrop" role="presentation">
           <section className="language-confirmation" role="alertdialog" aria-modal="true" aria-labelledby="language-confirmation-title" aria-describedby="language-confirmation-message">
             <span>LANGUAGE · IDIOMA · LANGUE</span>
-            <h2 id="language-confirmation-title">{language === 'en' ? 'Restart the career?' : language === 'es' ? '¿Reiniciar la carrera?' : 'Recommencer la carrière ?'}</h2>
+            <h2 id="language-confirmation-title">{language === 'en' ? 'Change language?' : language === 'es' ? '¿Cambiar de idioma?' : 'Changer de langue ?'}</h2>
             <p id="language-confirmation-message">{confirmationCopy}</p>
             <small>{language === 'en' ? `New language: ${pendingLanguage.toUpperCase()}` : language === 'es' ? `Nuevo idioma: ${pendingLanguage.toUpperCase()}` : `Nouvelle langue : ${pendingLanguage.toUpperCase()}`}</small>
             <div>
               <button type="button" className="secondary" onClick={() => setPendingLanguage(null)}>{language === 'en' ? 'Cancel' : language === 'es' ? 'Cancelar' : 'Annuler'}</button>
-              <button type="button" className="confirm" onClick={confirmLanguageChange}>{language === 'en' ? 'Change language and restart' : language === 'es' ? 'Cambiar idioma y reiniciar' : 'Changer de langue et recommencer'}</button>
+              <button type="button" className="confirm" onClick={confirmLanguageChange}>{language === 'en' ? 'Change language' : language === 'es' ? 'Cambiar idioma' : 'Changer de langue'}</button>
             </div>
           </section>
         </div>

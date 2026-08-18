@@ -7,6 +7,7 @@ const performanceTraits: TraitKey[] = [
   'athleticism',
   'fightIq',
   'grappling',
+  'wrestling',
   'defense',
   'discipline',
   'composure',

@@ -855,6 +855,7 @@ const visibleTraits: TraitKey[] = [
   'athleticism',
   'fightIq',
   'grappling',
+  'wrestling',
   'defense',
   'discipline',
   'composure',

@@ -3,6 +3,7 @@ export type TraitKey =
   | 'athleticism'
   | 'fightIq'
   | 'grappling'
+  | 'wrestling'
   | 'defense'
   | 'discipline'
   | 'composure'
@@ -56,6 +57,7 @@ export const traitLabels: Record<TraitKey, string> = {
   athleticism: 'Athlétisme',
   fightIq: 'Fight IQ',
   grappling: 'Combat au sol',
+  wrestling: 'Lutte',
   defense: 'Défense',
   discipline: 'Discipline',
   composure: 'Sang-froid',
@@ -91,7 +93,7 @@ const baseCountries: Country[] = [
     title: 'Brésil',
     flag: '🇧🇷',
     description: 'Créativité, combat au sol et capacité à survivre aux moments difficiles.',
-    effects: { technique: 3, resilience: 3, fightIq: 1, discipline: -1 },
+    effects: { technique: 1, grappling: 3, resilience: 2, fightIq: 1, discipline: -1 },
     firstNames: ['João', 'Rafael', 'Lucas', 'Thiago', 'Caio', 'Matheus'],
     lastNames: ['Silva', 'Oliveira', 'Santos', 'Pereira', 'Costa', 'Almeida'],
     cities: ['São Paulo', 'Rio de Janeiro', 'Salvador', 'Curitiba', 'Manaus'],
@@ -251,7 +253,7 @@ const baseCountries: Country[] = [
     title: 'Russie',
     flag: '🇷🇺',
     description: 'Une base physique robuste, de la lutte et une discipline rigoureuse.',
-    effects: { athleticism: 4, discipline: 3, resilience: 2, popularity: -2 },
+    effects: { athleticism: 2, wrestling: 4, discipline: 2, resilience: 1, popularity: -2 },
     firstNames: ['Magomed', 'Islam', 'Khamzat', 'Arman', 'Timur', 'Rustam'],
     lastNames: ['Nurmadov', 'Magomedov', 'Karimov', 'Isaev', 'Suleimanov', 'Aliev'],
     cities: ['Makhatchkala, Daghestan', 'Moscou', 'Vladikavkaz', 'Kazan', 'Grozny'],
@@ -481,7 +483,7 @@ export const fightingStyles: FightingStyle[] = [
     shortName: 'MMA polyvalent',
     description: 'Apprendre dès le départ à relier striking, lutte, cage et soumissions.',
     detail: 'Un profil équilibré sans domaine dominant. Il progressera partout, mais devra travailler davantage pour créer un vrai point fort.',
-    effects: { technique: 3, fightIq: 4, grappling: 3, defense: 3, discipline: 1 },
+    effects: { technique: 3, fightIq: 4, grappling: 3, wrestling: 3, defense: 3, discipline: 1 },
     careerPaths: ['MMA amateur', 'Ligues professionnelles nationales', 'GFL', 'UTC'],
     olympicPath: false,
   },
@@ -491,7 +493,7 @@ export const fightingStyles: FightingStyle[] = [
     shortName: 'Striker',
     description: 'Construire une avance en boxe, kicks, déplacements et gestion de la distance.',
     detail: 'Son striking est déjà dangereux, mais la lutte défensive et le sol seront ses premiers grands chantiers.',
-    effects: { technique: 9, athleticism: 5, defense: 5, confidence: 2, grappling: -6 },
+    effects: { technique: 9, athleticism: 5, defense: 5, confidence: 2, grappling: -6, wrestling: -6 },
     careerPaths: ['MMA amateur', 'Ligues professionnelles nationales', 'GFL', 'UTC'],
     olympicPath: false,
   },
@@ -501,7 +503,7 @@ export const fightingStyles: FightingStyle[] = [
     shortName: 'Grappler',
     description: 'Grandir dans la lutte, le JJB ou le judo pour contrôler, projeter et soumettre.',
     detail: 'Ses projections et son sol sont en avance. Il devra apprendre à entrer en distance et à survivre debout.',
-    effects: { grappling: 9, athleticism: 4, fightIq: 4, discipline: 2, technique: -5, defense: -3 },
+    effects: { grappling: 9, wrestling: 9, athleticism: 4, fightIq: 4, discipline: 2, technique: -5, defense: -3 },
     careerPaths: ['MMA amateur', 'Ligues professionnelles nationales', 'GFL', 'UTC'],
     olympicPath: false,
   },
@@ -699,6 +701,7 @@ const baseTraits: TraitScores = {
   athleticism: 50,
   fightIq: 50,
   grappling: 50,
+  wrestling: 50,
   defense: 50,
   discipline: 50,
   composure: 50,

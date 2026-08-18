@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { User } from '@supabase/supabase-js'
 import CountryFlag from './CountryFlag'
 import cageMmaVictoire from './assets/scenes/cage-mma-victoire.png'
 import { getScoreColor } from './scoreColor'
@@ -8,6 +9,23 @@ import { calculatePersonality, getChoicePersonalityEffects, getPersonalityArchet
 import { getRandomState, initializeRandom, restoreRandom, type RandomState } from './random'
 import { loadLegendLeaderboard, type LegendLeaderboardEntry } from './legendLeaderboard'
 import { LanguageSwitcher, useI18n } from './i18n'
+import {
+  careerSlots,
+  deleteLocalSlot,
+  getLocalSlotSummary,
+  getSlotProgressKey,
+  hasCompleteLocalSave,
+  loadSlotSetup,
+  migrateLegacyCareer,
+  readLocalBundle,
+  saveSlotSetup,
+  touchLocalSlot,
+  writeLocalBundle,
+  type CareerSlot,
+  type LocalCareerSlotSummary,
+} from './careerSaveSlots'
+import { deleteCloudCareerSave, listCloudCareerSaves, uploadCareerSave, type CloudCareerSave } from './cloudCareerSaves'
+import { isSupabaseConfigured, supabase } from './supabase'
 import {
   adolescences,
   calculateTraits,
@@ -35,9 +53,6 @@ const AnimationPreview = lazy(() => import('./MmaCareerGame').then((module) => (
 type Screen = 'home' | 'country' | 'identity' | 'style' | 'physique' | 'origin' | 'adolescence' | 'entourage' | 'amateur' | 'summary' | 'career'
 
 const creationStepCount = 9
-
-const setupSaveKey = 'fighter-career-setup-v2'
-const progressSaveKey = 'fighter-career-progress-v2'
 
 interface Selections {
   country: Country | null
@@ -124,28 +139,48 @@ interface CareerSetupSave {
   random: RandomState
 }
 
-function loadCareerSetup(): CareerSetupSave | null {
-  try {
-    const serialized = localStorage.getItem(setupSaveKey)
-    return serialized ? JSON.parse(serialized) as CareerSetupSave : null
-  } catch {
-    return null
-  }
+function getLocalSlotSummaries() {
+  return careerSlots.map(getLocalSlotSummary).filter((slot): slot is LocalCareerSlotSummary => Boolean(slot))
 }
 
 function App() {
+  migrateLegacyCareer()
   const { language, locale } = useI18n()
   const [screen, setScreen] = useState<Screen>('home')
   const [countrySearch, setCountrySearch] = useState('')
   const [identity, setIdentity] = useState<FighterIdentity | null>(null)
   const [selections, setSelections] = useState<Selections>(emptySelections)
-  const [savedCareerAvailable, setSavedCareerAvailable] = useState(() => Boolean(loadCareerSetup() && localStorage.getItem(progressSaveKey)))
+  const [activeSlot, setActiveSlot] = useState<CareerSlot>(1)
+  const [localSlots, setLocalSlots] = useState<LocalCareerSlotSummary[]>(getLocalSlotSummaries)
+  const [cloudSaves, setCloudSaves] = useState<CloudCareerSave[]>([])
+  const [user, setUser] = useState<User | null>(null)
+  const [authEmail, setAuthEmail] = useState('')
+  const [saveStatus, setSaveStatus] = useState('')
+  const [cloudBusy, setCloudBusy] = useState(false)
+  const cloudSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [legends, setLegends] = useState<LegendLeaderboardEntry[]>(loadLegendLeaderboard)
+
+  const savedCareerAvailable = localSlots.length > 0
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0 })
     if (screen === 'home') setLegends(loadLegendLeaderboard())
   }, [screen])
+
+  useEffect(() => {
+    if (!supabase) return
+    void supabase.auth.getSession().then(({ data }) => setUser(data.session?.user ?? null))
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null))
+    return () => data.subscription.unsubscribe()
+  }, [])
+
+  useEffect(() => {
+    if (!user) {
+      setCloudSaves([])
+      return
+    }
+    void refreshCloudSaves()
+  }, [user])
 
   const amateurStarts = useMemo(
     () => (selections.style ? getAmateurStarts(selections.style) : []),
@@ -183,12 +218,25 @@ function App() {
     [selections],
   )
 
-  function startCareer() {
-    if (savedCareerAvailable && !window.confirm('Commencer une nouvelle carrière effacera la sauvegarde actuelle. Continuer ?')) return
-    localStorage.removeItem(setupSaveKey)
-    localStorage.removeItem(progressSaveKey)
+  function refreshLocalSlots() {
+    setLocalSlots(getLocalSlotSummaries())
+  }
+
+  async function refreshCloudSaves() {
+    try {
+      setCloudSaves(await listCloudCareerSaves())
+      setSaveStatus('')
+    } catch (error) {
+      setSaveStatus(error instanceof Error ? error.message : 'Impossible de lire les sauvegardes cloud.')
+    }
+  }
+
+  function startCareer(slot: CareerSlot = activeSlot) {
+    if (hasCompleteLocalSave(slot) && !window.confirm(`Remplacer la carrière du slot ${slot} ? Cette action supprimera sa copie locale.`)) return
+    deleteLocalSlot(slot)
+    setActiveSlot(slot)
     initializeRandom()
-    setSavedCareerAvailable(false)
+    refreshLocalSlots()
     setIdentity(null)
     setSelections(emptySelections)
     setScreen('country')
@@ -196,14 +244,14 @@ function App() {
 
   function beginCareer() {
     if (!identity) return
-    localStorage.setItem(setupSaveKey, JSON.stringify({ identity, selections, random: getRandomState() }))
+    saveSlotSetup(activeSlot, { identity, selections, random: getRandomState() })
     setScreen('career')
   }
 
-  function continueSavedCareer() {
-    const saved = loadCareerSetup()
+  function continueSavedCareer(slot: CareerSlot = activeSlot) {
+    const saved = loadSlotSetup<CareerSetupSave>(slot)
     if (!saved) return
-    const progress = localStorage.getItem(progressSaveKey)
+    const progress = localStorage.getItem(getSlotProgressKey(slot))
     if (progress) {
       try {
         const parsed = JSON.parse(progress) as { random?: RandomState }
@@ -212,25 +260,102 @@ function App() {
         initializeRandom()
       }
     }
+    setActiveSlot(slot)
     setIdentity(saved.identity)
     setSelections(saved.selections)
     setScreen('career')
   }
 
   function returnToMainMenu() {
-    setSavedCareerAvailable(Boolean(loadCareerSetup() && localStorage.getItem(progressSaveKey)))
+    refreshLocalSlots()
     setScreen('home')
   }
 
   function resetCareerForLanguageChange() {
-    localStorage.removeItem(setupSaveKey)
-    localStorage.removeItem(progressSaveKey)
     initializeRandom()
-    setSavedCareerAvailable(false)
     setIdentity(null)
     setSelections(emptySelections)
     setCountrySearch('')
     setScreen('home')
+  }
+
+  async function sendMagicLink() {
+    if (!supabase || !authEmail.trim()) return
+    setCloudBusy(true)
+    const { error } = await supabase.auth.signInWithOtp({
+      email: authEmail.trim(),
+      options: { emailRedirectTo: window.location.origin },
+    })
+    setCloudBusy(false)
+    setSaveStatus(error ? error.message : 'Lien de connexion envoyé. Consultez votre boîte mail.')
+  }
+
+  async function signOut() {
+    if (!supabase) return
+    await supabase.auth.signOut()
+    setSaveStatus('Déconnecté. Les sauvegardes locales restent disponibles.')
+  }
+
+  async function uploadSlot(slot: CareerSlot, automatic = false) {
+    if (!user) return
+    const local = getLocalSlotSummary(slot)
+    const bundle = readLocalBundle(slot)
+    if (!local || !bundle) return
+    const cloud = cloudSaves.find((save) => save.slot === slot)
+    if (cloud && cloud.career_id !== local.careerId) {
+      if (automatic) {
+        setSaveStatus(`Conflit détecté sur le slot ${slot} : synchronisation suspendue.`)
+        return
+      }
+      if (!window.confirm(`Le slot cloud ${slot} contient une autre carrière. Le remplacer par ${local.fighterName} ?`)) return
+    }
+    setCloudBusy(true)
+    try {
+      await uploadCareerSave(user, local, bundle)
+      await refreshCloudSaves()
+      setSaveStatus(`Slot ${slot} synchronisé dans le cloud.`)
+    } catch (error) {
+      setSaveStatus(error instanceof Error ? error.message : 'Échec de la synchronisation cloud.')
+    } finally {
+      setCloudBusy(false)
+    }
+  }
+
+  function downloadSlot(slot: CareerSlot) {
+    const cloud = cloudSaves.find((save) => save.slot === slot)
+    if (!cloud) return
+    if (hasCompleteLocalSave(slot) && !window.confirm(`Remplacer la copie locale du slot ${slot} par la sauvegarde cloud ?`)) return
+    writeLocalBundle(slot, { ...cloud.payload, updatedAt: cloud.updated_at })
+    refreshLocalSlots()
+    setSaveStatus(`Sauvegarde cloud téléchargée dans le slot ${slot}.`)
+  }
+
+  async function removeCloudSlot(slot: CareerSlot) {
+    if (!window.confirm(`Supprimer définitivement le slot cloud ${slot} ? La copie locale ne sera pas touchée.`)) return
+    setCloudBusy(true)
+    try {
+      await deleteCloudCareerSave(slot)
+      await refreshCloudSaves()
+      setSaveStatus(`Slot cloud ${slot} supprimé.`)
+    } catch (error) {
+      setSaveStatus(error instanceof Error ? error.message : 'Suppression cloud impossible.')
+    } finally {
+      setCloudBusy(false)
+    }
+  }
+
+  function removeLocalSlot(slot: CareerSlot) {
+    if (!window.confirm(`Supprimer la carrière locale du slot ${slot} ?`)) return
+    deleteLocalSlot(slot)
+    refreshLocalSlots()
+    setSaveStatus(`Slot local ${slot} supprimé.`)
+  }
+
+  function handleProgressSaved() {
+    touchLocalSlot(activeSlot)
+    if (!user) return
+    if (cloudSyncTimer.current) clearTimeout(cloudSyncTimer.current)
+    cloudSyncTimer.current = setTimeout(() => void uploadSlot(activeSlot, true), 1_200)
   }
 
   function chooseCountry(country: Country) {
@@ -330,10 +455,51 @@ function App() {
             <span className="home-feature-legend"><small>Des choix uniques qui façonneront votre légende</small></span>
             <span><b>1</b><small>place au sommet</small></span>
           </div>
-          <div className="home-actions">
-            <button className="primary-button" type="button" onClick={startCareer}>Nouvelle carrière</button>
-            {savedCareerAvailable ? <button className="secondary-button" type="button" onClick={continueSavedCareer}>Continuer la carrière</button> : null}
-          </div>
+          <section className="career-save-hub" aria-labelledby="career-slots-title">
+            <header>
+              <div><small>SAUVEGARDES</small><strong id="career-slots-title">Vos carrières</strong></div>
+              <span>{user ? `Cloud · ${user.email ?? 'connecté'}` : 'Local · 2 slots'}</span>
+            </header>
+            <div className="career-slot-grid">
+              {careerSlots.map((slot) => {
+                const local = localSlots.find((save) => save.slot === slot)
+                const cloud = cloudSaves.find((save) => save.slot === slot)
+                const conflict = Boolean(local && cloud && local.careerId !== cloud.career_id)
+                return (
+                  <article className={`career-slot ${local ? 'occupied' : ''} ${conflict ? 'conflict' : ''}`} key={slot}>
+                    <div className="career-slot-heading">
+                      <span>SLOT {slot}</span>
+                      <small>{conflict ? 'Conflit local / cloud' : cloud ? 'Cloud disponible' : local ? 'Sur cet appareil' : 'Libre'}</small>
+                    </div>
+                    <strong>{local?.fighterName ?? cloud?.fighter_name ?? 'Nouvelle carrière'}</strong>
+                    <p>{local?.record ? `Bilan ${local.record}` : cloud?.summary.record ? `Bilan ${String(cloud.summary.record)}` : 'Un emplacement protégé, sans écrasement automatique.'}</p>
+                    <div className="career-slot-actions">
+                      {local ? <button className="slot-primary" type="button" onClick={() => continueSavedCareer(slot)}>Continuer</button> : <button className="slot-primary" type="button" onClick={() => startCareer(slot)}>Créer</button>}
+                      {user && local ? <button type="button" disabled={cloudBusy} onClick={() => void uploadSlot(slot)}>Envoyer</button> : null}
+                      {user && cloud ? <button type="button" disabled={cloudBusy} onClick={() => downloadSlot(slot)}>Télécharger</button> : null}
+                      {local ? <button className="slot-danger" type="button" onClick={() => removeLocalSlot(slot)}>Local ×</button> : null}
+                      {user && cloud ? <button className="slot-danger" type="button" disabled={cloudBusy} onClick={() => void removeCloudSlot(slot)}>Cloud ×</button> : null}
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+            <div className="cloud-account">
+              {user ? (
+                <>
+                  <p>Connecté avec <strong>{user.email}</strong>. Les carrières sans conflit sont synchronisées pendant le jeu.</p>
+                  <button type="button" onClick={() => void signOut()}>Se déconnecter</button>
+                </>
+              ) : (
+                <form onSubmit={(event) => { event.preventDefault(); void sendMagicLink() }}>
+                  <label htmlFor="cloud-email">Sauvegarder sur plusieurs appareils</label>
+                  <input id="cloud-email" type="email" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="votre@email.com" autoComplete="email" required />
+                  <button type="submit" disabled={!isSupabaseConfigured || cloudBusy}>Recevoir un lien</button>
+                </form>
+              )}
+              {saveStatus ? <output aria-live="polite">{saveStatus}</output> : null}
+            </div>
+          </section>
           <details className="about-fighter-career">
             <summary>
               <span><small>À propos du jeu et de son créateur</small><strong>Qu’est-ce que Fighter Career ?</strong></span>
@@ -395,6 +561,7 @@ function App() {
         <LanguageSwitcher requiresCareerReset onResetCareer={resetCareerForLanguageChange} placement="career" />
         <Suspense fallback={<main className="app-shell"><p className="career-loading">Ouverture de la carrière…</p></main>}>
         <MmaCareerGame
+          key={activeSlot}
           identity={identity}
           style={selections.style}
           physical={selections.physical}
@@ -409,6 +576,8 @@ function App() {
           }}
           initialTraits={traits}
           initialPersonality={personality}
+          progressSaveKey={getSlotProgressKey(activeSlot)}
+          onProgressSaved={handleProgressSaved}
           onReturnToMenu={returnToMainMenu}
         />
         </Suspense>
@@ -577,7 +746,7 @@ function App() {
             traits={traits}
             personality={personality}
             onBegin={beginCareer}
-            onRestart={startCareer}
+            onRestart={() => startCareer(activeSlot)}
           />
         ) : null}
 

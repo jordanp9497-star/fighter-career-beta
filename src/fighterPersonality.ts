@@ -26,19 +26,93 @@ export interface CareerIdentityModifiers {
 
 export const MAX_ACTIVE_PERSONALITY_BADGES = 2
 
-const badgeImpacts: Record<string, string> = {
-  'Bad Boy': 'Exposition +10 % · sponsors −8 % · fatigue et controverse accrues',
-  'Professionnel modèle': 'Sport et partenaires +6 % · préparation plus fiable · exposition plus lente',
-  Showman: 'Exposition +10 % · partenaires +6 % · préparation et fatigue plus difficiles',
-  'Fidèle aux siens': 'Staff et partenaires plus fidèles · moins de controverse · obligations personnelles',
-  Conquérant: 'Sport et préparation +6 % · fatigue et pression accrues',
-  'Glace dans les veines': 'Préparation stable · fatigue et controverse réduites · exposition plus lente',
-  Caméléon: 'Polyvalence et staff légèrement favorisés · aucun multiplicateur extrême',
-  'Descente aux enfers': 'Finances et partenaires lourdement pénalisés · scandales médiatiques · carrière raccourcie',
+type BadgeModifierKey = Exclude<keyof CareerIdentityModifiers, 'title' | 'description'>
+
+interface PersonalityBadgeDefinition {
+  impact: string
+  modifiers: Partial<Record<BadgeModifierKey, number>>
+  gameplay: Partial<PersonalityBadgeGameplayEffects>
+}
+
+export interface PersonalityBadgeGameplayEffects {
+  injuryRiskMultiplier: number
+  losingStreakPenaltyMultiplier: number
+  tacticalChoiceBonus: number
+  chaosNotorietyBonus: number
+  spectacularNotorietyBonus: number
+  victoryTeamTrustBonus: number
+  underdogScoreBonus: number
+}
+
+export const personalityBadgeDefinitions: Record<string, PersonalityBadgeDefinition> = {
+  'Bad Boy': {
+    impact: 'Exposition +16 % · partenaires −4 % · controverse +12 % · improvisation réussie : notoriété +2',
+    modifiers: { mediaGrowth: 1.16, commercialGrowth: .96, fatigueLoad: 1.03, controversyLoad: 1.12, readinessGrowth: .96, teamTrustGrowth: .9, teamTrustPenalty: 1.15 },
+    gameplay: { chaosNotorietyBonus: 2 },
+  },
+  'Professionnel modèle': {
+    impact: 'Sport +4 % · partenaires et préparation +5 % · controverse −12 % · risque de blessure −18 %',
+    modifiers: { sportGrowth: 1.04, commercialGrowth: 1.05, mediaGrowth: .94, fatigueLoad: .94, controversyLoad: .88, readinessGrowth: 1.05, teamTrustGrowth: 1.15, teamTrustPenalty: .85 },
+    gameplay: { injuryRiskMultiplier: .82 },
+  },
+  Showman: {
+    impact: 'Exposition +15 % · partenaires +10 % · fatigue +6 % · finition spectaculaire : notoriété +3',
+    modifiers: { sportGrowth: .97, mediaGrowth: 1.15, commercialGrowth: 1.1, fatigueLoad: 1.06, readinessGrowth: .97, teamTrustGrowth: .95, teamTrustPenalty: 1.08 },
+    gameplay: { spectacularNotorietyBonus: 3 },
+  },
+  'Fidèle aux siens': {
+    impact: 'Partenaires +8 % · controverse −10 % · confiance du staff +20 % · victoire : staff +2',
+    modifiers: { sportGrowth: .99, commercialGrowth: 1.08, mediaGrowth: .98, fatigueLoad: .97, controversyLoad: .9, readinessGrowth: 1.02, teamTrustGrowth: 1.2, teamTrustPenalty: .8 },
+    gameplay: { victoryTeamTrustBonus: 2 },
+  },
+  Conquérant: {
+    impact: 'Sport +4 % · préparation et staff +5 % · fatigue +8 % · contre un adversaire supérieur : combat +2',
+    modifiers: { sportGrowth: 1.04, mediaGrowth: 1.03, commercialGrowth: 1.02, fatigueLoad: 1.08, controversyLoad: 1.04, readinessGrowth: 1.05, teamTrustGrowth: 1.05, teamTrustPenalty: 1.08 },
+    gameplay: { underdogScoreBonus: 2 },
+  },
+  'Glace dans les veines': {
+    impact: 'Fatigue −8 % · controverse −18 % · préparation +4 % · pénalité mentale de série de défaites −50 %',
+    modifiers: { sportGrowth: 1.02, mediaGrowth: .9, commercialGrowth: .96, fatigueLoad: .92, controversyLoad: .82, readinessGrowth: 1.04, teamTrustGrowth: 1.1, teamTrustPenalty: .85 },
+    gameplay: { losingStreakPenaltyMultiplier: .5 },
+  },
+  Caméléon: {
+    impact: 'Sport, exposition, partenaires et préparation +2 % · fatigue −3 % · lecture du match-up +1,5',
+    modifiers: { sportGrowth: 1.02, mediaGrowth: 1.02, commercialGrowth: 1.02, fatigueLoad: .97, controversyLoad: .95, readinessGrowth: 1.02, teamTrustGrowth: 1.05, teamTrustPenalty: .95 },
+    gameplay: { tacticalChoiceBonus: 1.5 },
+  },
+  'Descente aux enfers': {
+    impact: 'Sport −18 % · exposition −22 % · partenaires −58 % · fatigue +28 % · controverse +60 %',
+    modifiers: { sportGrowth: .82, mediaGrowth: .78, commercialGrowth: .42, fatigueLoad: 1.28, controversyLoad: 1.6, readinessGrowth: .72, teamTrustGrowth: .55, teamTrustPenalty: 1.5 },
+    gameplay: { injuryRiskMultiplier: 1.35, losingStreakPenaltyMultiplier: 1.25 },
+  },
+}
+
+export function getPersonalityBadgeGameplayEffects(badges: string[]): PersonalityBadgeGameplayEffects {
+  const effects: PersonalityBadgeGameplayEffects = {
+    injuryRiskMultiplier: 1,
+    losingStreakPenaltyMultiplier: 1,
+    tacticalChoiceBonus: 0,
+    chaosNotorietyBonus: 0,
+    spectacularNotorietyBonus: 0,
+    victoryTeamTrustBonus: 0,
+    underdogScoreBonus: 0,
+  }
+  for (const badge of badges.slice(0, MAX_ACTIVE_PERSONALITY_BADGES)) {
+    const gameplay = personalityBadgeDefinitions[badge]?.gameplay
+    if (!gameplay) continue
+    effects.injuryRiskMultiplier *= gameplay.injuryRiskMultiplier ?? 1
+    effects.losingStreakPenaltyMultiplier *= gameplay.losingStreakPenaltyMultiplier ?? 1
+    effects.tacticalChoiceBonus += gameplay.tacticalChoiceBonus ?? 0
+    effects.chaosNotorietyBonus += gameplay.chaosNotorietyBonus ?? 0
+    effects.spectacularNotorietyBonus += gameplay.spectacularNotorietyBonus ?? 0
+    effects.victoryTeamTrustBonus += gameplay.victoryTeamTrustBonus ?? 0
+    effects.underdogScoreBonus += gameplay.underdogScoreBonus ?? 0
+  }
+  return effects
 }
 
 export function getPersonalityBadgeImpact(title: string) {
-  return badgeImpacts[title] ?? 'Ce badge influence durablement la trajectoire du fighter.'
+  return personalityBadgeDefinitions[title]?.impact ?? 'Ce badge influence durablement la trajectoire du fighter.'
 }
 
 export const personalityLabels: Record<PersonalityKey, string> = {
@@ -189,84 +263,13 @@ export function getCareerIdentityModifiers(scores: PersonalityScores, badges: st
   let teamTrustPenalty = clampPersonalityMultiplier(1 + (scores.provocation - 50) * .004 - (scores.selfControl - 50) * .003 - (scores.loyalty - 50) * .001, .8, 1.22)
 
   const activeBadges = badges.slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
-  if (activeBadges.includes('Bad Boy')) {
-    mediaGrowth *= 1.16
-    commercialGrowth *= .96
-    fatigueLoad *= 1.03
-    controversyLoad *= 1.12
-    readinessGrowth *= .96
-    teamTrustGrowth *= .9
-    teamTrustPenalty *= 1.15
+  const badgeValues: Record<BadgeModifierKey, number> = { sportGrowth, mediaGrowth, commercialGrowth, fatigueLoad, controversyLoad, readinessGrowth, teamTrustGrowth, teamTrustPenalty }
+  for (const badge of activeBadges) {
+    const modifiers = personalityBadgeDefinitions[badge]?.modifiers
+    if (!modifiers) continue
+    for (const key of Object.keys(badgeValues) as BadgeModifierKey[]) badgeValues[key] *= modifiers[key] ?? 1
   }
-  if (activeBadges.includes('Professionnel modèle')) {
-    sportGrowth *= 1.04
-    commercialGrowth *= 1.05
-    mediaGrowth *= .94
-    fatigueLoad *= .94
-    controversyLoad *= .88
-    readinessGrowth *= 1.05
-    teamTrustGrowth *= 1.15
-    teamTrustPenalty *= .85
-  }
-  if (activeBadges.includes('Showman')) {
-    sportGrowth *= .97
-    mediaGrowth *= 1.15
-    commercialGrowth *= 1.1
-    fatigueLoad *= 1.06
-    readinessGrowth *= .97
-    teamTrustGrowth *= .95
-    teamTrustPenalty *= 1.08
-  }
-  if (activeBadges.includes('Fidèle aux siens')) {
-    sportGrowth *= .99
-    commercialGrowth *= 1.08
-    mediaGrowth *= .98
-    fatigueLoad *= .97
-    controversyLoad *= .9
-    readinessGrowth *= 1.02
-    teamTrustGrowth *= 1.2
-    teamTrustPenalty *= .8
-  }
-  if (activeBadges.includes('Conquérant')) {
-    sportGrowth *= 1.04
-    mediaGrowth *= 1.03
-    commercialGrowth *= 1.02
-    fatigueLoad *= 1.08
-    controversyLoad *= 1.04
-    readinessGrowth *= 1.05
-    teamTrustGrowth *= 1.05
-    teamTrustPenalty *= 1.08
-  }
-  if (activeBadges.includes('Glace dans les veines')) {
-    sportGrowth *= 1.02
-    mediaGrowth *= .9
-    commercialGrowth *= .96
-    fatigueLoad *= .92
-    controversyLoad *= .82
-    readinessGrowth *= 1.04
-    teamTrustGrowth *= 1.1
-    teamTrustPenalty *= .85
-  }
-  if (activeBadges.includes('Caméléon')) {
-    sportGrowth *= 1.02
-    mediaGrowth *= 1.02
-    commercialGrowth *= 1.02
-    fatigueLoad *= .97
-    controversyLoad *= .95
-    readinessGrowth *= 1.02
-    teamTrustGrowth *= 1.05
-    teamTrustPenalty *= .95
-  }
-  if (activeBadges.includes('Descente aux enfers')) {
-    sportGrowth *= .82
-    mediaGrowth *= .78
-    commercialGrowth *= .42
-    fatigueLoad *= 1.28
-    controversyLoad *= 1.6
-    readinessGrowth *= .72
-    teamTrustGrowth *= .55
-    teamTrustPenalty *= 1.5
-  }
+  ;({ sportGrowth, mediaGrowth, commercialGrowth, fatigueLoad, controversyLoad, readinessGrowth, teamTrustGrowth, teamTrustPenalty } = badgeValues)
 
   const downfall = activeBadges.includes('Descente aux enfers')
 

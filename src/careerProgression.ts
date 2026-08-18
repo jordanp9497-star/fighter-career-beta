@@ -160,8 +160,12 @@ export function getPerformanceRating(traits: TraitScores): number {
 
 export function getStylePerformanceRating(traits: TraitScores, styleId: string): number {
   if (!['mma', 'bjj', 'wrestling', 'judo'].includes(styleId)) return getPerformanceRating(traits)
-  const grapplingTraits: TraitKey[] = ['technique', 'grappling', 'fightIq', 'defense', 'discipline', 'composure', 'resilience', 'confidence']
-  return grapplingTraits.reduce((total, key) => total + traits[key], 0) / grapplingTraits.length
+  const specialistTraits: TraitKey[] = styleId === 'bjj'
+    ? ['technique', 'grappling', 'fightIq', 'defense', 'discipline', 'composure', 'resilience', 'confidence']
+    : styleId === 'wrestling'
+      ? ['technique', 'wrestling', 'athleticism', 'fightIq', 'defense', 'discipline', 'resilience', 'confidence']
+      : ['technique', 'grappling', 'wrestling', 'fightIq', 'defense', 'discipline', 'composure', 'resilience', 'confidence']
+  return specialistTraits.reduce((total, key) => total + traits[key], 0) / specialistTraits.length
 }
 
 export function getWinRate(record: { wins: number; losses: number }): number {

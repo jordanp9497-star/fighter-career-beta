@@ -5,6 +5,12 @@ export function getRankFromPoints(rankingPoints = 0): number | null {
   return Math.max(1, 17 - Math.floor(rankingPoints / 2))
 }
 
+/** La place #1 affichée appartient au champion ; le meilleur prétendant reste #2. */
+export function getLeagueStandingRank(rawRank: number | null, isChampion = false): number | null {
+  if (isChampion) return 1
+  return rawRank === 1 ? 2 : rawRank
+}
+
 /**
  * Un classement appartient à son organisation et n'est jamais transféré.
  * Le parcours précédent détermine seulement le calibre du premier adversaire.
@@ -56,7 +62,7 @@ export function isGflTitleShotEligible(
   blockedUntil: number,
 ): boolean {
   const titleRun = recentResults.slice(-4)
-  return rank === 1
+  return rank !== null && rank <= 2
     && titleRun.length === 4
     && titleRun.every((result) => result === 'W')
     && professionalWinRate >= .8
@@ -75,7 +81,7 @@ export function isUtcTitleShotEligible(
 ): boolean {
   const requiredWins = hasPromisingProspectBadge ? 2 : 3
   const titleRun = recentResults.slice(-requiredWins)
-  return rank === 1
+  return rank !== null && rank <= 2
     && titleRun.length === requiredWins
     && titleRun.every((result) => result === 'W')
     && professionalWinRate >= (hasPromisingProspectBadge ? .78 : .8)
@@ -88,6 +94,147 @@ export function getEliteCareerAcceleration(isGflChampion: boolean, hasPromisingP
   if (isGflChampion) return { entryDelayReduction: 1, rankingPointBonus: 2 }
   if (hasPromisingProspectBadge) return { entryDelayReduction: 2, rankingPointBonus: 3 }
   return { entryDelayReduction: 0, rankingPointBonus: 0 }
+}
+
+export type UtcRecruitmentRoute =
+  | 'gfl-champion'
+  | 'dominant-run'
+  | 'undefeated-prospect'
+  | 'finisher'
+  | 'media-star'
+  | 'sporting-merit'
+  | 'contract-merit'
+
+export interface UtcRecruitmentInput {
+  professionalWins: number
+  professionalLosses: number
+  overall: number
+  notoriety: number
+  gflRank: number | null
+  isGflChampion: boolean
+  gflContractCompleted: number
+  gflContractWins: number
+  gflContractTotal: number
+  gflFinishes?: number
+  gflRecentResults?: Array<'W' | 'L'>
+  hasPromisingProspectBadge?: boolean
+  age: number
+  currentMonth: number
+  utcReentryBlockedUntil?: number
+  utcApproachCooldownUntil?: number
+}
+
+export interface UtcRecruitmentDecision {
+  eligible: boolean
+  route: UtcRecruitmentRoute | null
+  passedRoutes: UtcRecruitmentRoute[]
+  blockers: string[]
+  diagnostics: {
+    professionalWinRate: number
+    gflWinRate: number
+    gflFights: number
+    gflWins: number
+    gflFinishes: number
+    rank: number | null
+    overall: number
+    notoriety: number
+    age: number
+  }
+}
+
+/**
+ * Évalue plusieurs portes d'entrée indépendantes vers l'UTC.
+ *
+ * Un prospect performant peut être étudié après deux combats GFL ; un parcours
+ * simplement solide doit en confirmer trois. Les cooldowns restent les seuls
+ * flags capables de bloquer temporairement toutes les routes.
+ */
+export function evaluateUtcRecruitment(input: UtcRecruitmentInput): UtcRecruitmentDecision {
+  const professionalFights = input.professionalWins + input.professionalLosses
+  const professionalWinRate = professionalFights > 0 ? input.professionalWins / professionalFights : 0
+  const gflFights = Math.max(0, input.gflContractCompleted)
+  const gflWins = Math.max(0, Math.min(gflFights, input.gflContractWins))
+  const gflWinRate = gflFights > 0 ? gflWins / gflFights : 0
+  const gflFinishes = Math.max(0, Math.min(gflWins, input.gflFinishes ?? 0))
+  const recentResults = input.gflRecentResults ?? []
+  const lastFightWon = recentResults.at(-1) === 'W'
+  const lastTwoWon = recentResults.slice(-2).length === 2 && recentResults.slice(-2).every((result) => result === 'W')
+  const isRankedAt = (maximum: number) => input.gflRank !== null && input.gflRank <= maximum
+  const minimumOverall = input.hasPromisingProspectBadge ? -2 : 0
+  const passedRoutes: UtcRecruitmentRoute[] = []
+
+  if (gflFights >= 2 && lastFightWon && input.isGflChampion) passedRoutes.push('gfl-champion')
+  if (
+    gflFights >= 2
+    && gflWins === gflFights
+    && lastTwoWon
+    && professionalWinRate >= .8
+    && input.overall >= 68 + minimumOverall
+    && isRankedAt(15)
+  ) passedRoutes.push('dominant-run')
+  if (
+    gflFights >= 2
+    && lastFightWon
+    && input.professionalLosses === 0
+    && input.professionalWins >= 8
+    && input.overall >= 68 + minimumOverall
+    && isRankedAt(15)
+  ) passedRoutes.push('undefeated-prospect')
+  if (
+    gflFights >= 2
+    && lastTwoWon
+    && gflFinishes >= 2
+    && input.overall >= 68 + minimumOverall
+    && isRankedAt(15)
+  ) passedRoutes.push('finisher')
+  if (
+    gflFights >= 2
+    && lastTwoWon
+    && input.notoriety >= 80
+    && input.overall >= 66 + minimumOverall
+    && isRankedAt(15)
+  ) passedRoutes.push('media-star')
+  if (
+    gflFights >= 3
+    && lastFightWon
+    && gflWins >= 2
+    && gflWinRate >= 2 / 3
+    && professionalWinRate >= .68
+    && input.overall >= 68 + minimumOverall
+    && isRankedAt(15)
+  ) passedRoutes.push('sporting-merit')
+  if (
+    gflFights >= input.gflContractTotal
+    && lastFightWon
+    && gflWins >= 3
+    && professionalWinRate >= .62
+    && input.overall >= 66 + minimumOverall
+    && isRankedAt(15)
+  ) passedRoutes.push('contract-merit')
+
+  const blockers: string[] = []
+  if (gflFights < 2) blockers.push('minimum-two-gfl-fights')
+  if (input.currentMonth < (input.utcReentryBlockedUntil ?? 0)) blockers.push('utc-reentry-cooldown')
+  if (input.currentMonth < (input.utcApproachCooldownUntil ?? 0)) blockers.push('utc-approach-cooldown')
+  if (input.age > 40 && !input.isGflChampion && input.notoriety < 90) blockers.push('late-career-window')
+
+  return {
+    eligible: passedRoutes.length > 0 && blockers.length === 0,
+    route: passedRoutes[0] ?? null,
+    passedRoutes,
+    blockers,
+    diagnostics: {
+      professionalWinRate,
+      gflWinRate,
+      gflFights,
+      gflWins,
+      gflFinishes,
+      rank: input.gflRank,
+      overall: input.overall,
+      notoriety: input.notoriety,
+      age: input.age,
+    },
+  }
 }
 
 export function getBmfNotorietyDelta(won: boolean, spectacular: boolean) {
@@ -130,12 +277,12 @@ export function isGflBuyoutEligible(
 ): boolean {
   const professionalFights = professionalWins + professionalLosses
   const winRate = professionalFights > 0 ? professionalWins / professionalFights : 0
-  return professionalWins >= 12
-    && professionalFights >= 15
+  return professionalWins >= 4
+    && professionalFights >= 5
     && winRate >= .7
-    && overall >= 72
+    && overall >= 68
     && privateRank !== null
-    && privateRank <= 10
+    && privateRank <= 15
     && contractCompleted >= 2
     && contractCompleted < contractTotal
     && contractWins >= 2

@@ -1,7 +1,15 @@
-import { canOfferBmfChampionship, countsTowardLeagueContract, getBmfNotorietyDelta, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible } from '../src/mmaBalance'
-import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown } from '../src/mmaContractMarket'
+import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getBmfNotorietyDelta, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, type UtcRecruitmentInput } from '../src/mmaBalance'
+import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown, shouldPrioritizeUtcAfterGflRenewal } from '../src/mmaContractMarket'
 import { investmentVentureTemplates, MAX_RELOCATION_QUESTIONS_PER_CAREER, resolveInvestmentVenture } from '../src/mmaCareerInvestments'
 import { getLuxuryExpenseAmount, getPassiveInvestmentAnnualReturn, getSpendingProfile } from '../src/mmaFinancialBalance'
+import { addUtcDivisionBelts, getMmaChampionshipSummary, reconcileMmaChampionshipStats } from '../src/mmaChampionships'
+import { getMmaCombatProfile, getMmaDomains, getMmaKoWeightModifier, getMmaPopularitySponsorFactor, getMmaProfileFightModifiers, getMmaPublicVisibility, getMmaStandardFinishChance, migrateMmaTraitScores } from '../src/mmaAttributes'
+import type { TraitScores } from '../src/gameData'
+import { getCareerIdentityModifiers, getPersonalityBadgeGameplayEffects, getPersonalityBadgeImpact, personalityBadgeDefinitions, type PersonalityScores } from '../src/fighterPersonality'
+import { getMmaBadgeDefinition, getMmaStyleBadge, getMmaStyleBadgeEffect } from '../src/mmaBadges'
+import { applyMmaCountryTrainingBonus, getMmaCountrySpecialization, getMmaDestinationEffects, getMmaTeamFocusTrainingGains } from '../src/mmaCountryTraining'
+import { applyMmaCoachTrainingBonus, canOfferMmaCoachTier, getMmaCoachBonuses, shouldStarCoachLeave } from '../src/mmaCoaches'
+import { getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, getMmaLegacyAttributePoints } from '../src/mmaEndgame'
 
 function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
@@ -9,6 +17,7 @@ function assert(condition: boolean, message: string) {
 
 assert(getRankFromPoints(0) === null, 'Un fighter sans points ne doit pas être classé.')
 assert(getRankFromPoints(4) === 15 && getRankFromPoints(32) === 1, 'Le classement doit couvrir exactement le Top 15 jusqu’au champion.')
+assert(getLeagueStandingRank(1, false) === 2 && getLeagueStandingRank(1, true) === 1, 'La place #1 affichée doit appartenir exclusivement au champion.')
 assert(getRankFromPoints(0) === null, 'Toute entrée dans une nouvelle organisation doit commencer non classée.')
 assert(getPromotionEntryOpponentRank('gfl', 8) === 14, 'Un Top 10 privé peut affronter un classé GFL sans en hériter le rang.')
 assert(getPromotionEntryOpponentRank('gfl', 1, true) === 6, 'Un champion privé peut débuter contre un Top 10 GFL.')
@@ -21,10 +30,10 @@ assert(getPromotionEntryOpponentRank('utc', 12, false) === 15, 'Un profil GFL mo
 assert(!isGflTitleShotEligible(2, ['W', 'W', 'W'], .8, 85, 100, 0), 'Le #2 GFL ne doit pas recevoir automatiquement un combat de ceinture.')
 assert(!isGflTitleShotEligible(1, ['W', 'W', 'W'], .78, 84, 100, 0), 'Trois victoires ne suffisent plus pour obtenir la ceinture GFL.')
 assert(!isGflTitleShotEligible(1, ['W', 'W', 'W', 'W'], .78, 84, 100, 0), 'Une série GFL ne suffit pas si le niveau global et le palmarès restent sous le standard de l’élite.')
-assert(isGflTitleShotEligible(1, ['W', 'W', 'W', 'W'], .8, 86, 100, 0), 'Le #1 GFL confirmé sur quatre victoires et un niveau élite doit devenir prétendant.')
+assert(isGflTitleShotEligible(2, ['W', 'W', 'W', 'W'], .8, 86, 100, 0), 'Le #2 GFL confirmé sur quatre victoires et un niveau élite doit affronter le champion #1.')
 assert(!isUtcTitleShotEligible(1, ['L', 'W'], .85, 90, 100, 0), 'Une série UTC imparfaite ne doit pas ouvrir la ceinture.')
 assert(!isUtcTitleShotEligible(1, ['W', 'W'], .8, 88, 100, 0), 'Deux victoires UTC ne doivent plus suffire pour un title shot.')
-assert(isUtcTitleShotEligible(1, ['W', 'W', 'W'], .8, 88, 100, 0), 'Seule une élite UTC confirmée sur trois victoires doit recevoir un title shot.')
+assert(isUtcTitleShotEligible(2, ['W', 'W', 'W'], .8, 88, 100, 0), 'Le #2 UTC confirmé sur trois victoires doit affronter le champion #1.')
 assert(getMajorLeagueBasePurse('gfl', null) > getMajorLeagueBasePurse('utc', null), 'La GFL non classée doit payer davantage que l’UTC non classée.')
 assert(getMajorLeagueBasePurse('gfl', 15) > getMajorLeagueBasePurse('utc', 15), 'Le bas du Top 15 GFL doit payer davantage que le bas du Top 15 UTC.')
 assert(getMajorLeagueBasePurse('utc', 10) > getMajorLeagueBasePurse('gfl', 10), 'Le Top 10 UTC doit payer davantage que le Top 10 GFL.')
@@ -37,6 +46,34 @@ assert(getMajorLeagueRefusalCooldown('utc', 1) > getMajorLeagueRefusalCooldown('
 assert(getAvailableContractMarketLeague('utc', 10, { utc: 20 }) === 'gfl', 'Pendant le gel UTC, le marché doit proposer une alternative GFL.')
 assert(getAvailableContractMarketLeague('gfl', 10, { gfl: 20 }) === 'private', 'Pendant le gel GFL, le marché doit proposer une ligue privée.')
 assert(getAvailableContractMarketLeague('utc', 20, { utc: 20 }) === 'utc', 'La ligue refusée peut revenir une fois son délai écoulé.')
+assert(shouldPrioritizeUtcAfterGflRenewal(5) && shouldPrioritizeUtcAfterGflRenewal(null, true), 'Un Top 5 ou champion GFL refusant son renouvellement doit être prioritaire pour l’UTC.')
+assert(!shouldPrioritizeUtcAfterGflRenewal(6), 'Un fighter hors Top 5 GFL ne doit pas recevoir automatiquement une offre UTC.')
+
+const utcRecruitmentBase: UtcRecruitmentInput = {
+  professionalWins: 11,
+  professionalLosses: 2,
+  overall: 78,
+  notoriety: 65,
+  gflRank: 11,
+  isGflChampion: false,
+  gflContractCompleted: 2,
+  gflContractWins: 2,
+  gflContractTotal: 5,
+  gflFinishes: 0,
+  gflRecentResults: ['W', 'W'],
+  age: 24,
+  currentMonth: 80,
+}
+assert(evaluateUtcRecruitment(utcRecruitmentBase).route === 'dominant-run', 'Deux victoires GFL dominantes doivent ouvrir une route sportive vers l’UTC.')
+assert(evaluateUtcRecruitment({ ...utcRecruitmentBase, professionalWins: 9, professionalLosses: 0, overall: 74 }).passedRoutes.includes('undefeated-prospect'), 'Un prospect invaincu doit disposer de sa propre route UTC.')
+assert(evaluateUtcRecruitment({ ...utcRecruitmentBase, professionalWins: 9, professionalLosses: 3, overall: 74, gflFinishes: 2 }).passedRoutes.includes('finisher'), 'Deux finitions GFL doivent rendre un profil spectaculaire crédible pour l’UTC.')
+assert(evaluateUtcRecruitment({ ...utcRecruitmentBase, professionalWins: 9, professionalLosses: 4, overall: 72, notoriety: 84 }).passedRoutes.includes('media-star'), 'La notoriété doit ouvrir une wildcard sans exiger un Top 5 rigide.')
+assert(evaluateUtcRecruitment({ ...utcRecruitmentBase, professionalWins: 10, professionalLosses: 4, overall: 75, gflRank: 9, gflContractCompleted: 3, gflContractWins: 2, gflRecentResults: ['W', 'L', 'W'] }).route === 'sporting-merit', 'Un bilan GFL 2-1 solide doit être étudié après trois combats.')
+assert(!evaluateUtcRecruitment({ ...utcRecruitmentBase, gflContractCompleted: 1, gflContractWins: 1, gflRecentResults: ['W'] }).eligible, 'Un seul combat GFL ne doit pas suffire.')
+assert(!evaluateUtcRecruitment({ ...utcRecruitmentBase, professionalWins: 8, professionalLosses: 7, overall: 68, notoriety: 45, gflRank: 14, gflContractCompleted: 3, gflContractWins: 1, gflRecentResults: ['L', 'W', 'L'] }).eligible, 'Un parcours GFL insuffisant doit rester dans la ligue inférieure.')
+const cooldownDecision = evaluateUtcRecruitment({ ...utcRecruitmentBase, utcApproachCooldownUntil: 90 })
+assert(!cooldownDecision.eligible && cooldownDecision.blockers.includes('utc-approach-cooldown'), 'Un refus UTC doit rester le seul blocage temporaire explicite et visible.')
+assert(isGflBuyoutEligible(5, 1, 70, 15, 2, 2, 3, 50, 0), 'Un jeune prospect classé doit pouvoir quitter une ligue privée après deux preuves, sans attendre quinze combats professionnels.')
 const firstPrivateOffer = getAlternativeContractOrganization('private', 'France', 0, [])
 const secondPrivateOffer = getAlternativeContractOrganization('private', 'France', 1, [firstPrivateOffer])
 assert(firstPrivateOffer !== secondPrivateOffer, 'Deux offres privées successives doivent venir de promoteurs différents.')
@@ -56,10 +93,96 @@ assert(getPassiveInvestmentAnnualReturn(3, 20, 0) === .06, 'Un jeune professionn
 assert(getBmfNotorietyDelta(true, true) === 18 && getBmfNotorietyDelta(true, false) === 14, 'La BMF doit donner au maximum 18 points de notoriété.')
 assert(getBmfNotorietyDelta(false, false) === -3, 'Une défaite BMF doit coûter exactement 3 points de notoriété.')
 assert(!countsTowardLeagueContract('bmf'), 'Le combat BMF ne doit jamais consommer un combat du contrat UTC classique.')
+const migratedUtcChampion = reconcileMmaChampionshipStats({ belts: [], titleDefenses: 3, titleReigns: [] }, { stageIndex: 8, currentMonth: 120, activeOrganization: 'UTC · United Titan Championship' })
+assert(migratedUtcChampion.belts.includes('Ceinture mondiale UTC'), 'Une ancienne sauvegarde au stage champion UTC doit récupérer sa ceinture manquante.')
+assert(migratedUtcChampion.titleReigns?.[0]?.league === 'utc' && migratedUtcChampion.titleReigns[0].defenses === 3, 'Le règne et les défenses d’un ancien champion UTC doivent être reconstruits.')
+const migratedGflChampion = reconcileMmaChampionshipStats({ belts: [], titleDefenses: 1 }, { activeLeagueTitle: 'gfl', stageIndex: 5, currentMonth: 90, activeOrganization: 'GFL · Global Fighters League' })
+assert(migratedGflChampion.belts.includes('Ceinture mondiale GFL') && migratedGflChampion.titleReigns?.[0]?.league === 'gfl', 'Un champion GFL actif doit toujours posséder une ceinture et un règne cohérents.')
+const retiredChampionHistory = reconcileMmaChampionshipStats({ belts: ['Ceinture mondiale GFL'], titleDefenses: 0, titleReigns: [{ league: 'gfl', beltName: 'Ceinture mondiale GFL', organization: 'GFL', startMonth: 20, endMonth: 30, defenses: 0 }] }, { activeLeagueTitle: null, stageIndex: 6, currentMonth: 40 })
+assert(retiredChampionHistory.titleReigns?.every((reign) => reign.endMonth !== undefined), 'Une ceinture historique ne doit jamais ressusciter un règne quitté.')
+const doubleUtcBelts = addUtcDivisionBelts(['Ceinture mondiale UTC', 'Ceinture BMF · « Baddest Motherfucker »'], 'Poids légers', 'Poids mi-moyens')
+assert(doubleUtcBelts.filter((belt) => /UTC/.test(belt)).length === 2 && !doubleUtcBelts.includes('Ceinture mondiale UTC'), 'Le double titre doit remplacer la ceinture UTC générique sans créer une troisième ceinture fantôme.')
+const championshipSummary = getMmaChampionshipSummary({ belts: doubleUtcBelts, titleDefenses: 4, titleWins: 3, titleReigns: [{ league: 'utc', beltName: doubleUtcBelts[1], organization: 'UTC', startMonth: 10, defenses: 4 }] })
+assert(championshipSummary.utcBeltCount === 2 && championshipSummary.isDoubleUtcChampion && championshipSummary.defensesByLeague.utc === 4, 'Le palmarès doit distinguer ceintures UTC, double champion et défenses UTC.')
 assert(canOfferBmfChampionship({ hasBadBoyBadge: true, hasUtcTitleFailure: true, isUtcChampion: false, isUnderUtcContract: true, hasPendingDecision: false, alreadyHandled: false }), 'Un Bad Boy ayant échoué au titre UTC doit pouvoir recevoir la BMF.')
 assert(!canOfferBmfChampionship({ hasBadBoyBadge: true, hasUtcTitleFailure: true, isUtcChampion: false, isUnderUtcContract: true, hasPendingDecision: true, alreadyHandled: false }), 'La BMF ne doit jamais écraser une opposition ou une décision contractuelle déjà en attente.')
 assert(getLuxuryExpenseAmount(1_000_000, 100_000, .2, 2, 20_000) === 200_000, 'Une dépense de star doit être proportionnée à la trésorerie et au salaire.')
 assert(getLuxuryExpenseAmount(20_000, 1_000_000, .2, 2, 50_000) === 4_000, 'Une proposition de luxe ne doit jamais exiger une somme hors de portée.')
 assert(getSpendingProfile(0, 0) === 'Économe' && getSpendingProfile(6, 100_000) === 'Flambeur', 'Le profil dépensier doit refléter les choix réellement effectués.')
 
-console.log('Régression MMA : 41 assertions validées.')
+const balancedTraits: TraitScores = {
+  technique: 60,
+  athleticism: 60,
+  fightIq: 60,
+  grappling: 60,
+  wrestling: 60,
+  defense: 60,
+  discipline: 60,
+  composure: 60,
+  resilience: 60,
+  confidence: 60,
+  popularity: 50,
+  notoriety: 20,
+}
+const migratedLegacyTraits = migrateMmaTraitScores(({ ...balancedTraits, wrestling: undefined }) as unknown as TraitScores)
+assert(migratedLegacyTraits.wrestling === migratedLegacyTraits.grappling, 'Une ancienne sauvegarde doit copier Grappling vers Lutte sans perdre son niveau historique.')
+const wrestlerDomains = getMmaDomains({ ...balancedTraits, wrestling: 90, grappling: 35 })
+const grapplerDomains = getMmaDomains({ ...balancedTraits, wrestling: 35, grappling: 90 })
+assert(wrestlerDomains.wrestling > wrestlerDomains.ground && grapplerDomains.ground > grapplerDomains.wrestling, 'La lutte et le sol doivent désormais produire deux profils réellement distincts.')
+const counterTraits: TraitScores = { ...balancedTraits, technique: 55, athleticism: 55, fightIq: 88, grappling: 45, wrestling: 45, defense: 92, composure: 92, resilience: 65, confidence: 55 }
+const pressureTraits: TraitScores = { ...balancedTraits, technique: 70, athleticism: 90, fightIq: 55, grappling: 45, wrestling: 45, defense: 55, discipline: 85, composure: 60, resilience: 95, confidence: 85 }
+assert(getMmaCombatProfile(counterTraits).id === 'counter', 'Une défense, un sang-froid et un fight IQ élite doivent créer un vrai profil de contreur.')
+assert(getMmaProfileFightModifiers(counterTraits, 'counter', 1, 3).scoreModifier >= 2 && getMmaProfileFightModifiers(counterTraits, 'counter', 1, 3).energyDiscount === 2, 'Le contreur doit mieux exécuter son plan naturel en dépensant moins d’énergie.')
+assert(getMmaCombatProfile(pressureTraits).id === 'pressure', 'Cardio, résilience et confiance doivent créer un vrai pressure fighter.')
+assert(getMmaCombatProfile(balancedTraits).id === 'complete', 'Un profil homogène doit être présenté comme un combattant complet dans le bilan final.')
+assert(getMmaProfileFightModifiers(pressureTraits, 'striking', 5, 5).scoreModifier > getMmaProfileFightModifiers(pressureTraits, 'striking', 1, 5).scoreModifier && getMmaProfileFightModifiers(pressureTraits, 'striking', 5, 5).opponentEnergyDrain >= 5, 'Le pressure fighter doit devenir plus dangereux et épuisant dans les derniers rounds.')
+assert(getMmaPublicVisibility(40, 90) > getMmaPublicVisibility(40, 20), 'La popularité doit modifier la visibilité publique à notoriété sportive égale.')
+assert(getMmaPopularitySponsorFactor(90) > getMmaPopularitySponsorFactor(20), 'La popularité doit modifier directement la valeur commerciale des sponsors.')
+const finisherTraits = { ...balancedTraits, technique: 90, athleticism: 85, confidence: 85 }
+assert(getMmaStandardFinishChance('striking', 18, finisherTraits) > getMmaStandardFinishChance('striking', 18, balancedTraits), 'La puissance offensive des attributs doit augmenter la probabilité de finition.')
+const durableTraits = { ...balancedTraits, resilience: 92, composure: 88, defense: 86 }
+assert(getMmaStandardFinishChance('striking', -18, durableTraits) < getMmaStandardFinishChance('striking', -18, balancedTraits), 'Résilience, sang-froid et défense doivent réduire le risque de subir une finition.')
+
+const neutralPersonality: PersonalityScores = { provocation: 50, professionalism: 50, loyalty: 50, ambition: 50, selfControl: 50, showmanship: 50 }
+const neutralIdentity = getCareerIdentityModifiers(neutralPersonality)
+const badBoyIdentity = getCareerIdentityModifiers(neutralPersonality, ['Bad Boy'])
+assert(Object.keys(personalityBadgeDefinitions).length === 8 && Object.values(personalityBadgeDefinitions).every((badge) => Object.keys(badge.modifiers).length > 0), 'Les huit badges de personnalité doivent partager un registre central avec de vrais modificateurs.')
+assert(Object.values(personalityBadgeDefinitions).every((badge) => Object.keys(badge.gameplay).length > 0), 'Chaque badge de personnalité doit posséder au moins une mécanique de gameplay identifiable.')
+assert(getPersonalityBadgeGameplayEffects(['Professionnel modèle']).injuryRiskMultiplier === .82, 'Le Professionnel modèle doit réduire directement le risque de blessure.')
+assert(getPersonalityBadgeGameplayEffects(['Glace dans les veines']).losingStreakPenaltyMultiplier === .5, 'Glace dans les veines doit diviser par deux la pénalité mentale d’une série de défaites.')
+assert(getPersonalityBadgeGameplayEffects(['Caméléon']).tacticalChoiceBonus === 1.5, 'Caméléon doit renforcer directement la lecture du match-up.')
+assert(badBoyIdentity.mediaGrowth > neutralIdentity.mediaGrowth && badBoyIdentity.commercialGrowth < neutralIdentity.commercialGrowth, 'Bad Boy doit appliquer les effets commerciaux et médiatiques annoncés par son registre.')
+assert(getPersonalityBadgeImpact('Bad Boy').includes('+16 %') && getPersonalityBadgeImpact('Bad Boy').includes('−4 %'), 'Le texte du badge Bad Boy doit refléter ses multiplicateurs réels.')
+assert(getMmaStyleBadge('striking-school').gameplayStatus === 'active' && getMmaBadgeDefinition('Sniper imprévisible').gameplayStatus === 'active', 'Un badge de style doit être identifié comme un avantage de combat actif.')
+assert(getMmaStyleBadgeEffect('striking-school').chaosPlans.includes('striking') && !getMmaStyleBadgeEffect('striking-school').chaosPlans.includes('ground'), 'Le badge Sniper doit renforcer uniquement les improvisations debout et en contre.')
+assert(getMmaStyleBadgeEffect('ground-school').finishChanceBonus > getMmaStyleBadgeEffect('mma-school').finishChanceBonus, 'Le Chasseur doit posséder le meilleur bonus de finition spécialisée au sol.')
+assert(getMmaStyleBadgeEffect('mma-school').volatilityMultiplier < getMmaStyleBadgeEffect('striking-school').volatilityMultiplier, 'L’Architecte doit être le style d’improvisation le plus stable.')
+assert(getMmaBadgeDefinition('Légende vivante').gameplayStatus === 'honorific' && getMmaBadgeDefinition('Légende vivante').description.includes('Legacy'), 'Un badge de palmarès doit expliquer honnêtement que l’exploit, pas un bonus caché, alimente la Legacy.')
+assert(getMmaDestinationEffects('wrestling').wrestling === 2 && getMmaDestinationEffects('wrestling').grappling === undefined, 'Une destination de lutte doit améliorer Lutte, sans réutiliser par erreur Grappling.')
+assert(getMmaTeamFocusTrainingGains('striking').technique === .8 && getMmaTeamFocusTrainingGains('striking').grappling === undefined, 'Le focus striking doit concentrer la progression sur son identité sans gain passif au sol.')
+assert(getMmaTeamFocusTrainingGains('wrestling').discipline === .3 && getMmaTeamFocusTrainingGains('ground').composure === .2, 'Les focus lutte et sol doivent posséder des attributs secondaires distincts.')
+assert(getMmaCountrySpecialization('russia')?.gains.wrestling === .5 && getMmaCountrySpecialization('brazil')?.gains.grappling === .5, 'Russie et Brésil doivent posséder des spécialisations locales distinctes et visibles.')
+const afterStrikingCountry = applyMmaCountryTrainingBonus(balancedTraits, 'thailand', 'striking', 95)
+const afterGroundCountry = applyMmaCountryTrainingBonus(afterStrikingCountry, 'brazil', 'ground', 95)
+assert(afterGroundCountry.technique === afterStrikingCountry.technique && afterGroundCountry.grappling > afterStrikingCountry.grappling, 'Changer de pays doit ajouter la nouvelle spécialité sans retirer le striking déjà acquis.')
+const incompatibleCountryTraining = applyMmaCountryTrainingBonus(balancedTraits, 'thailand', 'ground', 95)
+assert(incompatibleCountryTraining.technique === balancedTraits.technique, 'Une spécialité locale ne doit pas progresser pendant un focus incompatible.')
+const completeCountryTraining = applyMmaCountryTrainingBonus(balancedTraits, 'thailand', 'complete', 95)
+assert(completeCountryTraining.technique > balancedTraits.technique && completeCountryTraining.technique < afterStrikingCountry.technique, 'Une équipe complète doit recevoir seulement une fraction du bonus local.')
+assert(getMmaKoWeightModifier(120.2) > 0 && getMmaKoWeightModifier(56.7) < 0, 'Les poids lourds doivent recevoir un bonus de KO et les poids mouche un léger malus.')
+assert(getMmaStandardFinishChance('striking', 18, balancedTraits, 120.2) > getMmaStandardFinishChance('striking', 18, balancedTraits, 56.7), 'À attributs et domination identiques, une catégorie lourde doit produire davantage de KO/TKO.')
+assert(getMmaStandardFinishChance('ground', 18, balancedTraits, 120.2) === getMmaStandardFinishChance('ground', 18, balancedTraits, 56.7), 'La catégorie de poids ne doit pas modifier artificiellement les chances de soumission au sol.')
+assert(Object.values(getMmaCoachBonuses(0)).every((bonus) => bonus === 10), 'Le coach de base doit fournir +10 sur toutes les disciplines sportives.')
+assert(getMmaCoachBonuses(1).technique === 20 && getMmaCoachBonuses(1).grappling === 10 && getMmaCoachBonuses(2).technique === 10 && getMmaCoachBonuses(2).grappling === 20, 'Les deux coachs premium doivent proposer deux spécialisations complémentaires.')
+assert(Object.values(getMmaCoachBonuses(3)).every((bonus) => bonus === 20) && !canOfferMmaCoachTier(2, 4) && canOfferMmaCoachTier(2, 5), 'Le coach de star doit offrir +20 partout et rester réservé à une ligue majeure.')
+assert(!shouldStarCoachLeave(2, 3) && !shouldStarCoachLeave(3, 2) && shouldStarCoachLeave(3, 3), 'Seul le coach de star doit partir, exactement après trois défaites consécutives.')
+const uncoachedTraining = applyMmaCoachTrainingBonus(balancedTraits, -1, { technique: 2 }, 95)
+const basicCoachedTraining = applyMmaCoachTrainingBonus(balancedTraits, 0, { technique: 2 }, 95)
+assert(uncoachedTraining.technique === balancedTraits.technique && basicCoachedTraining.technique === 60.2, 'Un fighter sans coach doit conserver ses acquis, tandis que le coach de base amplifie de 10 % le gain réellement travaillé.')
+assert(basicCoachedTraining.grappling === balancedTraits.grappling, 'Le coach ne doit plus distribuer de progression passive aux attributs qui ne sont pas entraînés.')
+const eliteEndgameTraits: TraitScores = { ...balancedTraits, technique: 90, athleticism: 88, fightIq: 88, grappling: 88, wrestling: 88, defense: 88, discipline: 88, composure: 88, resilience: 88, confidence: 85, popularity: 80, notoriety: 95 }
+assert(getBoxingGalaAttributeGate(eliteEndgameTraits).eligible && !getBoxingGalaAttributeGate({ ...eliteEndgameTraits, technique: 70 }).eligible, 'Le gala de boxe doit exiger un excellent striking et non plus seulement un score de Legacy.')
+assert(getDoubleUtcAttributeGate(eliteEndgameTraits).eligible && !getDoubleUtcAttributeGate({ ...eliteEndgameTraits, wrestling: 60, grappling: 60 }).eligible, 'La double ceinture doit exiger un fighter complet avec au moins deux armes offensives élite.')
+assert(getMmaLegacyAttributePoints(eliteEndgameTraits) === 3 && getMmaLegacyAttributePoints(balancedTraits) === 0, 'La maîtrise des attributs doit contribuer jusqu’à trois points au score de Legacy.')
+
+console.log('Régression MMA : 91 assertions validées.')
