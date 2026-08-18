@@ -15,6 +15,7 @@
     "test:stage-balance": "esbuild ./work/mma-stage-balance.ts --bundle --platform=node --format=esm --loader:.webp=file --loader:.png=file --outfile=./work/mma-stage-balance.mjs && node ./work/mma-stage-balance.mjs",
     "test:early-economy": "esbuild ./work/mma-early-economy.ts --bundle --platform=node --format=esm --outfile=./work/mma-early-economy.mjs && node ./work/mma-early-economy.mjs",
     "test:followers": "esbuild ./work/follower-regression.ts --bundle --platform=node --format=esm --outfile=./work/follower-regression.mjs && node ./work/follower-regression.mjs",
+    "test:career-saves": "esbuild ./work/career-save-regression.ts --bundle --platform=node --format=esm --outfile=./work/career-save-regression.mjs && node ./work/career-save-regression.mjs",
     "report:mma-final-cards": "esbuild ./work/mma-final-career-cards.ts --bundle --platform=node --format=esm --outfile=./work/mma-final-career-cards.mjs && node ./work/mma-final-career-cards.mjs",
     "preview": "vite preview"
   },

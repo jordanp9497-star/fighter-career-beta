@@ -10,18 +10,22 @@ import { getRandomState, initializeRandom, restoreRandom, type RandomState } fro
 import { loadLegendLeaderboard, type LegendLeaderboardEntry } from './legendLeaderboard'
 import { LanguageSwitcher, useI18n } from './i18n'
 import {
+  archiveLocalCareer,
   careerSlots,
+  deleteLocalCareerArchive,
   deleteLocalSlot,
+  getLocalCareerArchives,
   getLocalSlotSummary,
   getSlotProgressKey,
-  hasCompleteLocalSave,
   loadSlotSetup,
   migrateLegacyCareer,
   readLocalBundle,
   saveSlotSetup,
   touchLocalSlot,
   writeLocalBundle,
+  type CareerArchiveDetails,
   type CareerSlot,
+  type LocalCareerArchive,
   type LocalCareerSlotSummary,
 } from './careerSaveSlots'
 import { deleteCloudCareerSave, listCloudCareerSaves, uploadCareerSave, type CloudCareerSave } from './cloudCareerSaves'
@@ -152,6 +156,7 @@ function App() {
   const [selections, setSelections] = useState<Selections>(emptySelections)
   const [activeSlot, setActiveSlot] = useState<CareerSlot>(1)
   const [localSlots, setLocalSlots] = useState<LocalCareerSlotSummary[]>(getLocalSlotSummaries)
+  const [careerArchives, setCareerArchives] = useState<LocalCareerArchive[]>(getLocalCareerArchives)
   const [cloudSaves, setCloudSaves] = useState<CloudCareerSave[]>([])
   const [user, setUser] = useState<User | null>(null)
   const [authEmail, setAuthEmail] = useState('')
@@ -220,6 +225,7 @@ function App() {
 
   function refreshLocalSlots() {
     setLocalSlots(getLocalSlotSummaries())
+    setCareerArchives(getLocalCareerArchives())
   }
 
   async function refreshCloudSaves() {
@@ -232,7 +238,8 @@ function App() {
   }
 
   function startCareer(slot: CareerSlot = activeSlot) {
-    if (hasCompleteLocalSave(slot) && !window.confirm(`Remplacer la carrière du slot ${slot} ? Cette action supprimera sa copie locale.`)) return
+    const existingCareer = getLocalSlotSummary(slot)
+    if (existingCareer && !window.confirm(`Remplacer la carrière de ${existingCareer.fighterName} ? Cette action supprimera sa copie locale.`)) return
     deleteLocalSlot(slot)
     setActiveSlot(slot)
     initializeRandom()
@@ -304,16 +311,16 @@ function App() {
     const cloud = cloudSaves.find((save) => save.slot === slot)
     if (cloud && cloud.career_id !== local.careerId) {
       if (automatic) {
-        setSaveStatus(`Conflit détecté sur le slot ${slot} : synchronisation suspendue.`)
+        setSaveStatus(`Conflit détecté pour ${local.fighterName} : synchronisation suspendue.`)
         return
       }
-      if (!window.confirm(`Le slot cloud ${slot} contient une autre carrière. Le remplacer par ${local.fighterName} ?`)) return
+      if (!window.confirm(`Le cloud contient une autre carrière à cet emplacement. La remplacer par celle de ${local.fighterName} ?`)) return
     }
     setCloudBusy(true)
     try {
       await uploadCareerSave(user, local, bundle)
       await refreshCloudSaves()
-      setSaveStatus(`Slot ${slot} synchronisé dans le cloud.`)
+      setSaveStatus(`La carrière de ${local.fighterName} est synchronisée dans le cloud.`)
     } catch (error) {
       setSaveStatus(error instanceof Error ? error.message : 'Échec de la synchronisation cloud.')
     } finally {
@@ -324,19 +331,21 @@ function App() {
   function downloadSlot(slot: CareerSlot) {
     const cloud = cloudSaves.find((save) => save.slot === slot)
     if (!cloud) return
-    if (hasCompleteLocalSave(slot) && !window.confirm(`Remplacer la copie locale du slot ${slot} par la sauvegarde cloud ?`)) return
+    const local = getLocalSlotSummary(slot)
+    if (local && !window.confirm(`Remplacer la carrière locale de ${local.fighterName} par ${cloud.fighter_name} ?`)) return
     writeLocalBundle(slot, { ...cloud.payload, updatedAt: cloud.updated_at })
     refreshLocalSlots()
-    setSaveStatus(`Sauvegarde cloud téléchargée dans le slot ${slot}.`)
+    setSaveStatus(`La carrière de ${cloud.fighter_name} est maintenant disponible sur cet appareil.`)
   }
 
   async function removeCloudSlot(slot: CareerSlot) {
-    if (!window.confirm(`Supprimer définitivement le slot cloud ${slot} ? La copie locale ne sera pas touchée.`)) return
+    const cloud = cloudSaves.find((save) => save.slot === slot)
+    if (!window.confirm(`Supprimer définitivement la sauvegarde cloud de ${cloud?.fighter_name ?? 'ce combattant'} ? La copie locale ne sera pas touchée.`)) return
     setCloudBusy(true)
     try {
       await deleteCloudCareerSave(slot)
       await refreshCloudSaves()
-      setSaveStatus(`Slot cloud ${slot} supprimé.`)
+      setSaveStatus(`La sauvegarde cloud de ${cloud?.fighter_name ?? 'cette carrière'} a été supprimée.`)
     } catch (error) {
       setSaveStatus(error instanceof Error ? error.message : 'Suppression cloud impossible.')
     } finally {
@@ -345,10 +354,40 @@ function App() {
   }
 
   function removeLocalSlot(slot: CareerSlot) {
-    if (!window.confirm(`Supprimer la carrière locale du slot ${slot} ?`)) return
+    const local = getLocalSlotSummary(slot)
+    if (!window.confirm(`Supprimer la carrière locale de ${local?.fighterName ?? 'ce combattant'} ?`)) return
     deleteLocalSlot(slot)
     refreshLocalSlots()
-    setSaveStatus(`Slot local ${slot} supprimé.`)
+    setSaveStatus(`La carrière locale de ${local?.fighterName ?? 'ce combattant'} a été supprimée.`)
+  }
+
+  async function finishAndArchiveCareer(details: CareerArchiveDetails) {
+    const local = getLocalSlotSummary(activeSlot)
+    if (!local) return
+    if (!window.confirm(`Terminer définitivement la carrière de ${details.fighterName} ? Elle sera conservée dans les archives, mais ne pourra plus être reprise.`)) return
+    setCloudBusy(true)
+    try {
+      const cloud = cloudSaves.find((save) => save.slot === activeSlot && save.career_id === local.careerId)
+      if (user && cloud) await deleteCloudCareerSave(activeSlot)
+      const archive = archiveLocalCareer(activeSlot, details)
+      if (!archive) throw new Error('La carrière active est introuvable.')
+      if (cloudSyncTimer.current) clearTimeout(cloudSyncTimer.current)
+      refreshLocalSlots()
+      if (user) await refreshCloudSaves()
+      setSaveStatus(`La carrière de ${archive.fighterName} est terminée et archivée.`)
+      setScreen('home')
+    } catch (error) {
+      setSaveStatus(error instanceof Error ? error.message : 'Impossible d’archiver cette carrière.')
+    } finally {
+      setCloudBusy(false)
+    }
+  }
+
+  function removeCareerArchive(archive: LocalCareerArchive) {
+    if (!window.confirm(`Supprimer définitivement l’archive de ${archive.fighterName} ?`)) return
+    deleteLocalCareerArchive(archive.id)
+    refreshLocalSlots()
+    setSaveStatus(`L’archive de ${archive.fighterName} a été supprimée.`)
   }
 
   function handleProgressSaved() {
@@ -457,33 +496,58 @@ function App() {
           </div>
           <section className="career-save-hub" aria-labelledby="career-slots-title">
             <header>
-              <div><small>SAUVEGARDES</small><strong id="career-slots-title">Vos carrières</strong></div>
-              <span>{user ? `Cloud · ${user.email ?? 'connecté'}` : 'Local · 2 slots'}</span>
+              <div><small>VOS COMBATTANTS</small><strong id="career-slots-title">Carrières en cours</strong></div>
+              <span>{user ? `Cloud · ${user.email ?? 'connecté'}` : '2 carrières actives maximum'}</span>
             </header>
             <div className="career-slot-grid">
               {careerSlots.map((slot) => {
                 const local = localSlots.find((save) => save.slot === slot)
                 const cloud = cloudSaves.find((save) => save.slot === slot)
                 const conflict = Boolean(local && cloud && local.careerId !== cloud.career_id)
+                const fighterName = local?.fighterName ?? cloud?.fighter_name
                 return (
                   <article className={`career-slot ${local ? 'occupied' : ''} ${conflict ? 'conflict' : ''}`} key={slot}>
                     <div className="career-slot-heading">
-                      <span>SLOT {slot}</span>
-                      <small>{conflict ? 'Conflit local / cloud' : cloud ? 'Cloud disponible' : local ? 'Sur cet appareil' : 'Libre'}</small>
+                      <span>{local ? 'CARRIÈRE ACTIVE' : cloud ? 'SAUVEGARDE CLOUD' : 'NOUVEAU COMBATTANT'}</span>
+                      <small>{conflict ? 'Conflit de sauvegarde' : cloud && local ? 'Appareil + cloud' : cloud ? 'À récupérer' : local ? 'Sauvegardée sur cet appareil' : 'Disponible'}</small>
                     </div>
-                    <strong>{local?.fighterName ?? cloud?.fighter_name ?? 'Nouvelle carrière'}</strong>
-                    <p>{local?.record ? `Bilan ${local.record}` : cloud?.summary.record ? `Bilan ${String(cloud.summary.record)}` : 'Un emplacement protégé, sans écrasement automatique.'}</p>
+                    <strong>{fighterName ? `Charger la carrière de ${fighterName}` : 'Nouvelle carrière'}</strong>
+                    <p>{local?.record ? `Bilan actuel · ${local.record}` : cloud?.summary.record ? `Bilan cloud · ${String(cloud.summary.record)}` : 'Créez un nouveau combattant et écrivez son histoire, des amateurs jusqu’au sommet.'}</p>
                     <div className="career-slot-actions">
-                      {local ? <button className="slot-primary" type="button" onClick={() => continueSavedCareer(slot)}>Continuer</button> : <button className="slot-primary" type="button" onClick={() => startCareer(slot)}>Créer</button>}
-                      {user && local ? <button type="button" disabled={cloudBusy} onClick={() => void uploadSlot(slot)}>Envoyer</button> : null}
-                      {user && cloud ? <button type="button" disabled={cloudBusy} onClick={() => downloadSlot(slot)}>Télécharger</button> : null}
-                      {local ? <button className="slot-danger" type="button" onClick={() => removeLocalSlot(slot)}>Local ×</button> : null}
-                      {user && cloud ? <button className="slot-danger" type="button" disabled={cloudBusy} onClick={() => void removeCloudSlot(slot)}>Cloud ×</button> : null}
+                      {local
+                        ? <button className="slot-primary" type="button" onClick={() => continueSavedCareer(slot)}>Charger la carrière</button>
+                        : cloud
+                          ? <button className="slot-primary" type="button" disabled={cloudBusy} onClick={() => downloadSlot(slot)}>Récupérer cette carrière</button>
+                          : <button className="slot-primary" type="button" onClick={() => startCareer(slot)}>Nouvelle carrière</button>}
+                      {user && local ? <button type="button" disabled={cloudBusy} onClick={() => void uploadSlot(slot)}>Sauvegarder dans le cloud</button> : null}
+                      {local ? <button className="slot-danger" type="button" onClick={() => removeLocalSlot(slot)}>Supprimer de l’appareil</button> : null}
+                      {user && cloud ? <button className="slot-danger" type="button" disabled={cloudBusy} onClick={() => void removeCloudSlot(slot)}>Supprimer du cloud</button> : null}
                     </div>
                   </article>
                 )
               })}
             </div>
+            {careerArchives.length > 0 ? (
+              <details className="career-archives" open>
+                <summary><span><small>HISTORIQUE</small><strong>Carrières archivées</strong></span><b>{careerArchives.length}</b></summary>
+                <div className="career-archive-list">
+                  {careerArchives.map((archive) => (
+                    <article className="career-archive-card" key={archive.id}>
+                      <div><span>NOTE FINALE</span><strong>{archive.score}<small>/100</small></strong></div>
+                      <section>
+                        <small>{archive.legacyTitle} · retraite à {archive.retirementAge} ans</small>
+                        <strong>{archive.fighterName}{archive.nickname ? ` « ${archive.nickname} »` : ''}</strong>
+                        <p>{archive.countryName} · {archive.record} · {archive.peakLeague} · {archive.belts.length} ceinture{archive.belts.length > 1 ? 's' : ''} · {archive.titleDefenses} défense{archive.titleDefenses > 1 ? 's' : ''}</p>
+                      </section>
+                      <aside>
+                        <time>{new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(archive.archivedAt))}</time>
+                        <button type="button" onClick={() => removeCareerArchive(archive)}>Supprimer</button>
+                      </aside>
+                    </article>
+                  ))}
+                </div>
+              </details>
+            ) : null}
             <div className="cloud-account">
               {user ? (
                 <>
@@ -578,6 +642,7 @@ function App() {
           initialPersonality={personality}
           progressSaveKey={getSlotProgressKey(activeSlot)}
           onProgressSaved={handleProgressSaved}
+          onArchiveCareer={finishAndArchiveCareer}
           onReturnToMenu={returnToMainMenu}
         />
         </Suspense>

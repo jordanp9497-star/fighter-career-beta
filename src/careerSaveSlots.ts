@@ -8,6 +8,7 @@ export const legacyProgressSaveKey = 'fighter-career-progress-v2'
 
 const metadataKey = 'fighter-career-slot-metadata-v1'
 const legacyMigrationKey = 'fighter-career-legacy-slot-migration-v1'
+const careerArchivesKey = 'fighter-career-archives-v1'
 
 interface SlotMetadata {
   updatedAt: string
@@ -25,6 +26,27 @@ export interface LocalCareerSlotSummary {
   careerId: string | null
   record: string | null
   updatedAt: string
+}
+
+export interface CareerArchiveDetails {
+  fighterName: string
+  nickname: string | null
+  countryName: string
+  retirementAge: number
+  score: number
+  legacyTitle: string
+  record: string
+  professionalRecord: string
+  peakLeague: string
+  belts: string[]
+  titleDefenses: number
+  fortune: number
+}
+
+export interface LocalCareerArchive extends CareerArchiveDetails {
+  id: string
+  careerId: string | null
+  archivedAt: string
 }
 
 interface SavedSetup {
@@ -104,6 +126,38 @@ export function deleteLocalSlot(slot: CareerSlot) {
   const metadata = getMetadata()
   delete metadata[slot]
   setMetadata(metadata)
+}
+
+export function getLocalCareerArchives(): LocalCareerArchive[] {
+  try {
+    const archives = JSON.parse(localStorage.getItem(careerArchivesKey) ?? '[]') as LocalCareerArchive[]
+    return archives
+      .filter((archive) => archive && typeof archive.id === 'string' && typeof archive.fighterName === 'string')
+      .sort((a, b) => b.archivedAt.localeCompare(a.archivedAt))
+  } catch {
+    return []
+  }
+}
+
+export function archiveLocalCareer(slot: CareerSlot, details: CareerArchiveDetails): LocalCareerArchive | null {
+  const local = getLocalSlotSummary(slot)
+  if (!local) return null
+  const archivedAt = new Date().toISOString()
+  const archive: LocalCareerArchive = {
+    ...details,
+    id: local.careerId ?? `career-archive-${archivedAt}-${slot}`,
+    careerId: local.careerId,
+    archivedAt,
+  }
+  const archives = getLocalCareerArchives().filter((entry) => entry.id !== archive.id)
+  localStorage.setItem(careerArchivesKey, JSON.stringify([archive, ...archives].slice(0, 30)))
+  deleteLocalSlot(slot)
+  return archive
+}
+
+export function deleteLocalCareerArchive(archiveId: string) {
+  const archives = getLocalCareerArchives().filter((archive) => archive.id !== archiveId)
+  localStorage.setItem(careerArchivesKey, JSON.stringify(archives))
 }
 
 export function readLocalBundle(slot: CareerSlot): CareerSaveBundle | null {

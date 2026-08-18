@@ -509,6 +509,8 @@ article.loss .mma-fight-result-mark { background: #922d35; }
 .mma-legacy-share-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .6rem; padding-top: .5rem; }
 .mma-legacy-share-actions button { min-width: 190px; padding: .85rem 1.1rem; border: 1px solid #c83b43; border-radius: 6px; color: #fff; font-size: .62rem; font-weight: 900; text-transform: uppercase; background: linear-gradient(120deg, #bd252d, #7c1218); cursor: pointer; }
 .mma-legacy-share-actions button.secondary { border-color: #3c4048; color: #bdc0c6; background: #17191d; }
+.mma-legacy-share-actions button.archive-primary { border-color: #d6b45e; color: #15110a; background: linear-gradient(120deg, #e2bf67, #a97c27); }
+.mma-legacy-share-actions > p { flex-basis: 100%; margin: .15rem 0 0; color: #7f848d; font-size: .56rem; line-height: 1.5; text-align: center; }
 .mma-legacy-share-actions > span { flex-basis: 100%; color: #d7b75f; font-size: .58rem; text-align: center; }
 
 @media (max-width: 820px) {
@@ -1216,14 +1218,36 @@ h1 {
 .career-slot-heading span { color: #d2ad59; font-size: .5rem; font-weight: 950; letter-spacing: .14em; }
 .career-slot-heading small { overflow: hidden; color: #737881; font-size: .49rem; text-overflow: ellipsis; white-space: nowrap; }
 .career-slot.conflict .career-slot-heading small { color: #e27676; }
-.career-slot > strong { overflow: hidden; color: #f1f2f4; font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+.career-slot > strong { color: #f1f2f4; font-size: .82rem; line-height: 1.3; }
 .career-slot > p { min-height: 2em; margin: 0; color: #8f949d; font-size: .57rem; line-height: 1.45; }
 .career-slot-actions { display: flex; flex-wrap: wrap; gap: .32rem; margin-top: .2rem; }
-.career-slot-actions button, .cloud-account button { min-height: 30px; padding: .4rem .52rem; border: 1px solid #3b3f47; border-radius: 5px; color: #bec2c9; background: #191c21; font-size: .52rem; font-weight: 850; cursor: pointer; }
+.career-slot-actions button, .cloud-account button { min-height: 30px; padding: .4rem .52rem; border: 1px solid #3b3f47; border-radius: 5px; color: #bec2c9; background: #191c21; font-size: .52rem; font-weight: 850; cursor: pointer; transition: transform 140ms cubic-bezier(.23, 1, .32, 1), border-color 140ms ease, color 140ms ease; }
+.career-slot-actions button:active:not(:disabled), .cloud-account button:active:not(:disabled), .mma-legacy-share-actions button:active { transform: scale(.97); }
 .career-slot-actions button:hover:not(:disabled), .cloud-account button:hover:not(:disabled) { border-color: #6a707b; color: white; }
 .career-slot-actions button.slot-primary { border-color: #bd3f44; color: white; background: #a92e34; }
 .career-slot-actions button.slot-danger { color: #b87979; }
 .career-slot-actions button:disabled, .cloud-account button:disabled { opacity: .45; cursor: wait; }
+
+.career-archives { border-top: 1px solid rgba(255, 255, 255, .08); background: rgba(10, 12, 16, .45); }
+.career-archives > summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .72rem .9rem; list-style: none; cursor: pointer; }
+.career-archives > summary::-webkit-details-marker { display: none; }
+.career-archives > summary span { display: grid; gap: .12rem; }
+.career-archives > summary small { color: #8b7040; font-size: .46rem; font-weight: 900; letter-spacing: .14em; }
+.career-archives > summary strong { color: #d7d9de; font-size: .68rem; }
+.career-archives > summary b { min-width: 25px; padding: .23rem .35rem; border: 1px solid rgba(211, 174, 88, .25); border-radius: 999px; color: #d3ae58; font-size: .52rem; text-align: center; }
+.career-archive-list { display: grid; gap: .42rem; padding: 0 .65rem .65rem; }
+.career-archive-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; padding: .62rem .68rem; border: 1px solid rgba(255, 255, 255, .07); border-radius: 8px; background: rgba(20, 23, 28, .72); }
+.career-archive-card > div { display: grid; justify-items: center; min-width: 48px; padding-right: .65rem; border-right: 1px solid rgba(255, 255, 255, .08); }
+.career-archive-card > div span { color: #777c84; font-size: .4rem; font-weight: 900; letter-spacing: .08em; }
+.career-archive-card > div strong { color: #d8b45c; font-size: 1.05rem; }
+.career-archive-card > div strong small { color: #777c84; font-size: .46rem; }
+.career-archive-card > section { min-width: 0; display: grid; gap: .12rem; }
+.career-archive-card > section > small { color: #8e7441; font-size: .45rem; font-weight: 850; text-transform: uppercase; }
+.career-archive-card > section > strong { overflow: hidden; color: #e6e8ec; font-size: .67rem; text-overflow: ellipsis; white-space: nowrap; }
+.career-archive-card > section > p { overflow: hidden; margin: 0; color: #7f848d; font-size: .5rem; text-overflow: ellipsis; white-space: nowrap; }
+.career-archive-card > aside { display: grid; justify-items: end; gap: .25rem; }
+.career-archive-card time { color: #6e737c; font-size: .44rem; }
+.career-archive-card button { padding: 0; border: 0; color: #9a6c6f; background: transparent; font-size: .45rem; font-weight: 800; cursor: pointer; }
 
 .cloud-account { display: grid; gap: .45rem; padding: .65rem .75rem .75rem; border-top: 1px solid rgba(255, 255, 255, .08); }
 .cloud-account form { display: grid; grid-template-columns: auto minmax(140px, 1fr) auto; align-items: center; gap: .45rem; }
@@ -1236,6 +1260,8 @@ h1 {
 
 @media (max-width: 620px) {
   .career-slot-grid { grid-template-columns: 1fr; }
+  .career-archive-card { grid-template-columns: auto minmax(0, 1fr); }
+  .career-archive-card > aside { grid-column: 2; grid-row: 2; grid-auto-flow: column; align-items: center; justify-content: space-between; }
   .cloud-account form { grid-template-columns: 1fr auto; }
   .cloud-account label { grid-column: 1 / -1; }
 }

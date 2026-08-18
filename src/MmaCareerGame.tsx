@@ -21,6 +21,7 @@ import utcVictory from './assets/scenes/utc-victory.png'
 import type { PhysicalProfile } from './physicalData'
 import { countries, type ChoiceItem, type Country, type FighterIdentity, type FightingStyle, type TraitKey, type TraitScores } from './gameData'
 import { getMmaLeagueRoute, getTravelPlan } from './mmaLeagueRoutes'
+import type { CareerArchiveDetails } from './careerSaveSlots'
 import { canOfferBmfChampionship, countsTowardLeagueContract, earnsTitleShotAfterContenderWin, evaluateUtcRecruitment, getAvailableOpponentRank, getBmfNotorietyDelta, getEliteCareerAcceleration, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentDecision, type UtcRecruitmentRoute } from './mmaBalance'
 import { addUtcDivisionBelts, getMmaBeltName, getMmaChampionshipSummary, isGenericUtcBelt, reconcileMmaChampionshipStats, type MmaChampionshipStats, type MmaTitleReign } from './mmaChampionships'
 import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown, shouldPrioritizeUtcAfterGflRenewal, type ContractLeagueCooldowns } from './mmaContractMarket'
@@ -623,6 +624,7 @@ interface Props {
   initialTraits: TraitScores
   initialPersonality: PersonalityScores
   onReturnToMenu: () => void
+  onArchiveCareer?: (details: CareerArchiveDetails) => void | Promise<void>
   progressSaveKey?: string
   onProgressSaved?: () => void
 }
@@ -4369,7 +4371,7 @@ function scoreColor(value: number) {
   return '#e36a70'
 }
 
-export default function MmaCareerGame({ identity, style, physical, background, initialTraits, initialPersonality, onReturnToMenu, progressSaveKey = defaultProgressSaveKey, onProgressSaved }: Props) {
+export default function MmaCareerGame({ identity, style, physical, background, initialTraits, initialPersonality, onReturnToMenu, onArchiveCareer, progressSaveKey = defaultProgressSaveKey, onProgressSaved }: Props) {
   const [progress, setProgress] = useState<CareerProgress>(() => loadProgress(initialTraits, initialPersonality, progressSaveKey, background.country.id))
   const [showCareerFile, setShowCareerFile] = useState(false)
   const [decisionReveal, setDecisionReveal] = useState<DecisionReveal | null>(null)
@@ -7801,7 +7803,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       ) : progress.phase === 'weight-result' && progress.weightClassChallenge ? (
         <WeightClassResultScreen identity={identity} challenge={progress.weightClassChallenge} finances={progress.finances} onRematch={requestWeightTitleRematch} onContinue={continueWeightClassChallenge} />
       ) : progress.phase === 'retired' ? (
-        <CareerLegacySummary identity={identity} background={background} progress={progress} retirementAge={retirementAge} peakLeague={careerStages[careerStats.peakStageIndex]?.name ?? stage.name} onReturn={onReturnToMenu} />
+        <CareerLegacySummary identity={identity} background={background} progress={progress} retirementAge={retirementAge} peakLeague={careerStages[careerStats.peakStageIndex]?.name ?? stage.name} onArchive={onArchiveCareer} onReturn={onReturnToMenu} />
       ) : progress.phase === 'nightclub-fight' && progress.nightclubFight ? (
         <NightclubFightScreen identity={identity} fight={progress.nightclubFight} onChoose={playNightclubRound} />
       ) : progress.phase === 'nightclub-result' && progress.nightclubFight ? (
@@ -8629,7 +8631,7 @@ function DecisionRevealScreen({ reveal, progress, onContinue }: { reveal: Decisi
   )
 }
 
-function CareerLegacySummary({ identity, background, progress, retirementAge, peakLeague, onReturn }: { identity: FighterIdentity; background: Background; progress: CareerProgress; retirementAge: number; peakLeague: string; onReturn: () => void }) {
+function CareerLegacySummary({ identity, background, progress, retirementAge, peakLeague, onArchive, onReturn }: { identity: FighterIdentity; background: Background; progress: CareerProgress; retirementAge: number; peakLeague: string; onArchive?: (details: CareerArchiveDetails) => void | Promise<void>; onReturn: () => void }) {
   const [shareStatus, setShareStatus] = useState('')
   const effectiveRetirementAge = progress.forcedRetirementReason ? getCareerAge(identity.age, progress.week) : retirementAge
   const legacy = getLegacyResult(progress, effectiveRetirementAge)
@@ -8794,9 +8796,24 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
         <span className={legacy.score === 100 ? 'active' : ''}>100 · Dieu vivant</span>
       </div>
       <div className="mma-legacy-share-actions">
+        {onArchive ? <button type="button" className="archive-primary" onClick={() => void onArchive({
+          fighterName: `${identity.firstName} ${identity.lastName}`.trim(),
+          nickname: progress.fighterNickname ?? null,
+          countryName: background.country.title,
+          retirementAge: effectiveRetirementAge,
+          score: legacy.score,
+          legacyTitle: legacy.title,
+          record: `${wins}-${losses}`,
+          professionalRecord: `${progress.record.proWins}-${progress.record.proLosses}`,
+          peakLeague,
+          belts: stats.belts,
+          titleDefenses: stats.titleDefenses,
+          fortune: finalWealth,
+        })}>Terminer et archiver la carrière</button> : null}
         <button type="button" onClick={shareLegacyCard}>Partager ma carte</button>
         <button type="button" className="secondary" onClick={() => window.print()}>Imprimer · Enregistrer en PDF</button>
-        <button type="button" className="secondary" onClick={onReturn}>Retour au menu principal</button>
+        <button type="button" className="secondary" onClick={onReturn}>Retour au menu sans archiver</button>
+        {onArchive ? <p>Archiver clôt définitivement cette sauvegarde et libère sa place pour une nouvelle carrière.</p> : null}
         {shareStatus ? <span>{shareStatus}</span> : null}
       </div>
     </section>
