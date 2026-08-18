@@ -68,42 +68,25 @@ export function getRankedWinPointGain(
   return base + upsetBonus
 }
 
-export function isGflTitleShotEligible(
-  rank: number | null,
-  recentResults: Array<'W' | 'L'>,
-  professionalWinRate: number,
-  overall: number,
+/**
+ * Une victoire d'un prétendant sur un membre du Top 3 devient une éliminatoire :
+ * si elle place ou maintient le joueur au rang affiché #2, son prochain combat
+ * doit être contre le champion. Les combats volontairement facilités ne comptent pas.
+ */
+export function earnsTitleShotAfterContenderWin(
+  rankAfterFight: number | null,
+  opponentRank: number | null,
+  won: boolean,
+  easierMatchup: boolean,
   currentMonth: number,
   blockedUntil: number,
-  hasEliteSpecialty = false,
 ): boolean {
-  const titleRun = recentResults.slice(-4)
-  return rank !== null && rank <= 2
-    && titleRun.length === 4
-    && titleRun.every((result) => result === 'W')
-    && professionalWinRate >= .75
-    && overall >= (hasEliteSpecialty ? 79 : 84)
-    && currentMonth >= blockedUntil
-}
-
-export function isUtcTitleShotEligible(
-  rank: number | null,
-  recentResults: Array<'W' | 'L'>,
-  professionalWinRate: number,
-  overall: number,
-  currentMonth: number,
-  blockedUntil: number,
-  hasPromisingProspectBadge = false,
-  hasEliteSpecialty = false,
-): boolean {
-  const requiredFights = hasPromisingProspectBadge ? 2 : 3
-  const titleRun = recentResults.slice(-requiredFights)
-  const requiredWins = 2
-  return rank !== null && rank <= 2
-    && titleRun.length === requiredFights
-    && titleRun.filter((result) => result === 'W').length >= requiredWins
-    && professionalWinRate >= (hasPromisingProspectBadge ? .7 : .72)
-    && overall >= (hasPromisingProspectBadge && hasEliteSpecialty ? 82 : hasEliteSpecialty ? 83 : hasPromisingProspectBadge ? 84 : 85)
+  return won
+    && !easierMatchup
+    && getLeagueStandingRank(rankAfterFight) === 2
+    && opponentRank !== null
+    && opponentRank >= 2
+    && opponentRank <= 3
     && currentMonth >= blockedUntil
 }
 

@@ -21,12 +21,13 @@ import utcVictory from './assets/scenes/utc-victory.png'
 import type { PhysicalProfile } from './physicalData'
 import { countries, type ChoiceItem, type Country, type FighterIdentity, type FightingStyle, type TraitKey, type TraitScores } from './gameData'
 import { getMmaLeagueRoute, getTravelPlan } from './mmaLeagueRoutes'
-import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getAvailableOpponentRank, getBmfNotorietyDelta, getEliteCareerAcceleration, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentDecision, type UtcRecruitmentRoute } from './mmaBalance'
+import { canOfferBmfChampionship, countsTowardLeagueContract, earnsTitleShotAfterContenderWin, evaluateUtcRecruitment, getAvailableOpponentRank, getBmfNotorietyDelta, getEliteCareerAcceleration, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentDecision, type UtcRecruitmentRoute } from './mmaBalance'
 import { addUtcDivisionBelts, getMmaBeltName, getMmaChampionshipSummary, isGenericUtcBelt, reconcileMmaChampionshipStats, type MmaChampionshipStats, type MmaTitleReign } from './mmaChampionships'
 import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown, shouldPrioritizeUtcAfterGflRenewal, type ContractLeagueCooldowns } from './mmaContractMarket'
 import { canAffordCareerRelocation, getCareerRelocationCostMultiplier, getCareerRelocationReserve, getInvestmentVentureTemplate, MAX_RELOCATIONS_PER_CAREER, resolveInvestmentVenture, shouldOfferCareerRelocation, type InvestmentOutcome, type InvestmentVenture, type InvestmentVentureTemplate } from './mmaCareerInvestments'
 import { getLuxuryExpenseAmount, getPassiveInvestmentAnnualReturn, getSpendingProfile } from './mmaFinancialBalance'
-import { derivePersonalityBadges, evolvePersonality, getCareerIdentityModifiers, getPersonalityArchetype, getPersonalityBadgeGameplayEffects, getPersonalityBadgeImpact, getReactionFit, MAX_ACTIVE_PERSONALITY_BADGES, personalityLabels, type NarrativeReaction, type PersonalityKey, type PersonalityScores } from './fighterPersonality'
+import { getMmaMediaEventQuestion, type MmaMediaFormat } from './mmaMediaEvents'
+import { derivePersonalityBadges, evolvePersonality, getCareerIdentityModifiers, getPersonalityArchetype, getPersonalityBadgeGameplayEffects, getPersonalityBadgeImpact, getReactionFit, MAX_ACTIVE_PERSONALITY_BADGES, personalityLabels, resolvePersonalityBadgeState, type NarrativeReaction, type PersonalityKey, type PersonalityScores } from './fighterPersonality'
 import { formatFighterName, pickFighterNickname } from './fighterNicknames'
 import { saveLegendLeaderboardEntry } from './legendLeaderboard'
 import { formatFollowerCount, getDecisionFollowerDelta, getFightFollowerDelta, getFollowerCount } from './followers'
@@ -296,6 +297,20 @@ interface LeagueContract {
   entryPath?: 'street-probation'
 }
 
+type MmaLeaguePrestige = 'minor' | 'gfl' | 'utc'
+
+function getMmaLeaguePrestige(stageIndex: number, contractLeague?: LeagueContract['league'] | null): MmaLeaguePrestige {
+  if (contractLeague === 'utc' || !contractLeague && stageIndex >= 6) return 'utc'
+  if (contractLeague === 'gfl' || !contractLeague && stageIndex === 5) return 'gfl'
+  return 'minor'
+}
+
+function getContractOfferPrestige(kind: ContractOfferKind): MmaLeaguePrestige {
+  if (kind.startsWith('utc')) return 'utc'
+  if (kind.startsWith('gfl')) return 'gfl'
+  return 'minor'
+}
+
 interface ContractOffer {
   kind: ContractOfferKind
   source?: 'career' | 'free-agent'
@@ -332,6 +347,7 @@ interface NightclubRoundResult {
 interface NightclubFight {
   round: number
   rounds: NightclubRoundResult[]
+  badgeUnlocked?: boolean
 }
 
 interface UnderworldDeal {
@@ -390,9 +406,11 @@ interface CareerProgress {
   gflRecentResults?: Array<'W' | 'L'>
   gflFinishes?: number
   gflTitleShotBlockedUntil?: number
+  gflTitleShotEarned?: boolean
   utcRankingPoints?: number
   utcRecentResults?: Array<'W' | 'L'>
   titleShotBlockedUntil?: number
+  utcTitleShotEarned?: boolean
   activeLeagueTitle?: RankedLeague | null
   gflReentryBlockedUntil?: number
   utcReentryBlockedUntil?: number
@@ -443,6 +461,7 @@ interface CareerProgress {
   badgeProgress?: Record<string, number>
   personality?: PersonalityScores
   personalityBadges?: string[]
+  personalityBadgeHistory?: string[]
   reactionCounts?: Record<string, number>
   controversy?: number
   teamTrust?: number
@@ -550,6 +569,7 @@ interface CampQuestionChoice {
 interface CampQuestion {
   eventId?: string
   category: 'Entraînement' | 'Récupération' | 'Finance' | 'Média' | 'Lifestyle' | 'Événement spécial'
+  mediaFormat?: MmaMediaFormat
   title: string
   prompt: string
   choices: CampQuestionChoice[]
@@ -836,18 +856,12 @@ function isRankedLeagueTitleFight(
   stageIndex: number,
   playerRank: number | null,
   activeLeagueTitle: RankedLeague | null | undefined,
-  gflRecentResults: Array<'W' | 'L'> = [],
-  professionalWinRate = 0,
-  overall = 0,
-  currentMonth = 0,
-  gflTitleShotBlockedUntil = 0,
-  hasEliteSpecialty = false,
+  earnedTitleShot = false,
 ) {
   const league = getRankedLeague(stageIndex)
   if (!league) return false
-  if (league === 'utc') return stageIndex >= 7 || activeLeagueTitle === 'utc'
-  if (league === 'gfl') return activeLeagueTitle === 'gfl'
-    || isGflTitleShotEligible(playerRank, gflRecentResults, professionalWinRate, overall, currentMonth, gflTitleShotBlockedUntil, hasEliteSpecialty)
+  if (league === 'utc') return stageIndex >= 7 || activeLeagueTitle === 'utc' || earnedTitleShot
+  if (league === 'gfl') return activeLeagueTitle === 'gfl' || earnedTitleShot
   return activeLeagueTitle === league || playerRank !== null && playerRank <= 2
 }
 
@@ -976,6 +990,14 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
       if (parsed.version === 2) {
         parsed.traits = migrateMmaTraitScores(parsed.traits)
         const activeLeagueTitle = parsed.activeLeagueTitle ?? (parsed.stageIndex === 8 ? 'utc' : null)
+        const legacyGflTitleShotEarned = parsed.stageIndex === 5
+          && getLeagueStandingRank(getPlayerGflRank(parsed.gflRankingPoints ?? 0)) === 2
+          && parsed.gflRecentResults?.at(-1) === 'W'
+          && (parsed.week ?? 0) >= (parsed.gflTitleShotBlockedUntil ?? 0)
+        const legacyUtcTitleShotEarned = parsed.stageIndex === 6
+          && getLeagueStandingRank(getPlayerUtcRank(parsed.utcRankingPoints ?? 0)) === 2
+          && parsed.utcRecentResults?.at(-1) === 'W'
+          && (parsed.week ?? 0) >= (parsed.titleShotBlockedUntil ?? 0)
         const loadedCareerStats: CareerStats = parsed.careerStats
           ? reconcileMmaChampionshipStats({
               ...parsed.careerStats,
@@ -1002,10 +1024,11 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
         return {
         ...parsed,
         careerId: parsed.careerId ?? createCareerId(),
-        badges: parsed.badges ?? [],
+        badges: [...new Set(parsed.badges ?? [])],
         badgeProgress: parsed.badgeProgress ?? {},
         personality: parsed.personality ?? initialPersonality,
-        personalityBadges: parsed.personalityBadges ?? [],
+        personalityBadges: [...new Set(parsed.personalityBadges ?? [])].slice(0, MAX_ACTIVE_PERSONALITY_BADGES),
+        personalityBadgeHistory: [...new Set([...(parsed.personalityBadgeHistory ?? []), ...(parsed.personalityBadges ?? [])])],
         reactionCounts: parsed.reactionCounts ?? {},
         controversy: parsed.controversy ?? 0,
         teamTrust: parsed.teamTrust ?? 65,
@@ -1033,9 +1056,11 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
         gflRecentResults: parsed.gflRecentResults ?? [],
         gflFinishes: parsed.gflFinishes ?? 0,
         gflTitleShotBlockedUntil: parsed.gflTitleShotBlockedUntil ?? 0,
+        gflTitleShotEarned: parsed.gflTitleShotEarned ?? legacyGflTitleShotEarned,
         utcRankingPoints: parsed.utcRankingPoints ?? (parsed.stageIndex >= 7 ? 32 : parsed.stageIndex === 6 ? 4 : 0),
         utcRecentResults: parsed.utcRecentResults ?? [],
         titleShotBlockedUntil: parsed.titleShotBlockedUntil ?? 0,
+        utcTitleShotEarned: parsed.utcTitleShotEarned ?? legacyUtcTitleShotEarned,
         activeLeagueTitle,
         gflReentryBlockedUntil: parsed.gflReentryBlockedUntil ?? 0,
         utcReentryBlockedUntil: parsed.utcReentryBlockedUntil ?? 0,
@@ -1145,9 +1170,11 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     gflRecentResults: [],
     gflFinishes: 0,
     gflTitleShotBlockedUntil: 0,
+    gflTitleShotEarned: false,
     utcRankingPoints: 0,
     utcRecentResults: [],
     titleShotBlockedUntil: 0,
+    utcTitleShotEarned: false,
     activeLeagueTitle: null,
     gflReentryBlockedUntil: 0,
     utcReentryBlockedUntil: 0,
@@ -1197,6 +1224,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     badgeProgress: {},
     personality: initialPersonality,
     personalityBadges: [],
+    personalityBadgeHistory: [],
     reactionCounts: {},
     controversy: 0,
     teamTrust: 65,
@@ -2168,7 +2196,7 @@ function getVariedInterFightQuestion(week: number, stageIndex: number, notoriety
     }
   }
   if (variant === 6) {
-    return getSpecialEventQuestion(notoriety, stageIndex)
+    return getMmaMediaEventQuestion({ decisionIndex, stageIndex, notoriety, eventHistory: (financialContext as CareerNarrativeContext | undefined)?.eventHistory ?? [] })
   }
   if (variant === 8) {
     return {
@@ -3173,8 +3201,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
     const mediaDrought = narrativeContext.categoryHistory.length >= 5
       && !narrativeContext.categoryHistory.slice(-9).includes('Média')
     if (mediaDrought) {
-      const mediaQuestion = getSpecialEventQuestion(notoriety, stageIndex)
-      return { ...mediaQuestion, eventId: `media-guarantee-${Math.floor(decisionIndex / 10)}`, category: 'Média' }
+      return getMmaMediaEventQuestion({ decisionIndex, stageIndex, notoriety, eventHistory: narrativeContext.eventHistory })
     }
     const relocationStillRequired = shouldOfferCareerRelocation(narrativeContext.relocationCount, narrativeContext.currentMonth, narrativeContext.relocationCooldownUntil)
     if (narrativeSlot === 5 && relocationStillRequired) return getCareerOpportunityQuestion(stageIndex, styleId, decisionIndex, narrativeContext)
@@ -3235,7 +3262,7 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
 
   if (!forceRecovery && position === 5) {
     if (cycle % 3 === 0) {
-      return getSpecialEventQuestion(notoriety, stageIndex)
+      return getMmaMediaEventQuestion({ decisionIndex, stageIndex, notoriety, eventHistory: narrativeContext?.eventHistory ?? [] })
     }
     if (cycle % 3 === 2) return getLifestyleQuestion(starTier, stageIndex)
     const supplementalIncomeLabel = getSupplementalIncomeLabel(stageIndex, notoriety)
@@ -4399,12 +4426,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     progress.stageIndex,
     playerLeagueRank,
     progress.activeLeagueTitle,
-    progress.gflRecentResults,
-    getProfessionalWinRate(progress.record),
-    overall,
-    progress.week,
-    progress.gflTitleShotBlockedUntil,
-    hasEliteMmaSpecialty(style.id, progress.traits, 'gfl'),
+    progress.stageIndex === 5 ? progress.gflTitleShotEarned : progress.stageIndex === 6 ? progress.utcTitleShotEarned : false,
   )
   const projectedTitleName = progress.stageIndex === 4
     ? `Ceinture ${leagueRoute.proPrivate}`
@@ -4516,6 +4538,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
   const pendingContractOffer = progress.pendingContractOffer ?? null
   const contractMarket = progress.contractMarket ?? null
   const isFreeAgent = Boolean(contractMarket && !activeContract)
+  const currentLeaguePrestige = isFreeAgent ? 'minor' : getMmaLeaguePrestige(progress.stageIndex, activeContract?.league)
+  const pendingOfferPrestige = pendingContractOffer ? getContractOfferPrestige(pendingContractOffer.kind) : currentLeaguePrestige
   const currentLeagueName = streetOpeningPending
     ? 'Circuit clandestin · combats de rue'
     : progress.bmfArc?.status === 'won'
@@ -4791,16 +4815,12 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       current.stageIndex,
       livePlayerRank,
       current.activeLeagueTitle,
-      current.gflRecentResults,
-      getProfessionalWinRate(current.record),
-      getOverall(current.traits),
-      current.week,
-      current.gflTitleShotBlockedUntil,
-      hasEliteMmaSpecialty(style.id, current.traits, 'gfl'),
+      current.stageIndex === 5 ? current.gflTitleShotEarned : current.stageIndex === 6 ? current.utcTitleShotEarned : false,
     )
     const fightFormat = specialBmfFight || leagueTitleFight ? 'title' : getFightFormat(current.stageIndex, current.week, current.lastMajorFightMonth, livePrivateRank, liveGflRank, liveUtcRank, current.record, current.activeContract ?? null)
     const totalRounds = fightFormat === 'title' ? 5 : fightFormat === 'major' ? 3 : 1
-    const fightOpponent = specialBmfFight?.opponent ?? current.scheduledOpponent ?? current.pendingRematchOpponent ?? upcomingOpponentProfile
+    const fightOpponent = specialBmfFight?.opponent
+      ?? (leagueTitleFight && !defendingTitle ? upcomingOpponentProfile : current.scheduledOpponent ?? current.pendingRematchOpponent ?? upcomingOpponentProfile)
     const liveDomains = getDomains(current.traits)
     const championshipName = liveLeague ? getMmaBeltName(liveLeague, leagueRoute.proPrivate) : undefined
     const variationSeed = current.opponentSeed ?? Math.floor(Math.random() * 2_147_483_647)
@@ -4967,12 +4987,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         current.stageIndex,
         livePlayerRank,
         current.activeLeagueTitle,
-        current.gflRecentResults,
-        getProfessionalWinRate(current.record),
-        getOverall(current.traits),
-        current.week,
-        current.gflTitleShotBlockedUntil,
-        hasEliteMmaSpecialty(style.id, current.traits, 'gfl'),
+        current.stageIndex === 5 ? current.gflTitleShotEarned : current.stageIndex === 6 ? current.utcTitleShotEarned : false,
       )
       const liveRankedOpponent = getRankedOpponentSelection(current.stageIndex, livePlayerRank, current.opponentSeed ?? 1, liveChampion, liveTitleFight, current.entryMatchmakingRank ?? null)
       const rankedProposedProfile = generateOpponentProfile(
@@ -5109,7 +5124,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         investments: finances.investments,
         teamTrust,
         controversy,
-        badges: [...(progress.badges ?? []), ...(progress.personalityBadges ?? [])],
+        badges: [...new Set([...(progress.badges ?? []), ...(progress.personalityBadges ?? [])])],
         followers: progress.followers ?? getFollowerCount(progress.traits.notoriety),
         injuryName: progress.activeInjury?.name ?? null,
       },
@@ -5236,21 +5251,17 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         entourageId: background.entourage.id,
         amateurStartId: background.amateurStart.id,
       })
-      const previousPersonalityBadges = (current.personalityBadges ?? []).slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
+      const previousPersonalityBadges = [...new Set(current.personalityBadges ?? [])].slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
       const eligibleBadgeTitles = eligiblePersonalityBadges.map((badge) => badge.title)
-      const newlyEligibleBadges = eligibleBadgeTitles.filter((badge) => !previousPersonalityBadges.includes(badge))
-      const badgePool = [...new Set([
-        ...(newlyEligibleBadges.length > 0 ? newlyEligibleBadges : previousPersonalityBadges),
-        ...previousPersonalityBadges,
-        ...eligibleBadgeTitles,
-      ])]
-      if (choice.forcePersonalityBadge) {
-        const replaceIndex = badgePool.indexOf(choice.forcePersonalityBadge)
-        if (replaceIndex >= 0) badgePool.splice(replaceIndex, 1)
-        badgePool.unshift(choice.forcePersonalityBadge)
-      }
-      const personalityBadges = badgePool.slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
-      const unlockedPersonalityBadges = personalityBadges.filter((badge) => !previousPersonalityBadges.includes(badge))
+      const personalityBadgeState = resolvePersonalityBadgeState(
+        previousPersonalityBadges,
+        current.personalityBadgeHistory ?? [],
+        eligibleBadgeTitles,
+        choice.forcePersonalityBadge,
+      )
+      const personalityBadges = personalityBadgeState.activeBadges
+      const personalityBadgeHistory = personalityBadgeState.unlockedHistory
+      const unlockedPersonalityBadges = personalityBadgeState.newlyUnlockedBadges
       const currentStats = current.careerStats ?? { peakStageIndex: current.stageIndex, bestPrivateRank: null, belts: [], titleDefenses: 0, sponsorshipIncome: 0, biggestPurse: 0 }
       const assets = [...(currentStats.assets ?? [])]
       if (choice.asset && !assets.includes(choice.asset)) assets.push(choice.asset)
@@ -5448,6 +5459,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         lastMegaSponsorMonth: choice.id === 'sponsor-megadeal' ? current.week : current.lastMegaSponsorMonth,
         personality: nextPersonality,
         personalityBadges,
+        personalityBadgeHistory,
         badges: careerBadges,
         reactionCounts,
         controversy: clamp((current.controversy ?? 0) + Math.round((tradeoff.controversy ?? 0) * careerIdentity.controversyLoad) - (choice.reaction === 'professionalism' ? 2 : 0)),
@@ -5456,7 +5468,6 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         readiness: campProjection.readiness,
         campLoad: campProjection.campLoad,
         journal: [
-          ...(choice.forcePersonalityBadge ? [`BADGE DE PERSONNALITÉ · ${choice.forcePersonalityBadge} débloqué automatiquement.`] : []),
           ...(requestedRematch ? [`REVANCHE CONFIRMÉE · ${requestedRematch.name} sera bien le prochain adversaire.`] : []),
           ...(choice.nemesisPreparation ? [`CAMP ANTI-NÉMÉSIS · ${choice.nemesisPreparation.destination}. Le plan ${fightPlanLabels[choice.nemesisPreparation.plan]} recevra +${choice.nemesisPreparation.scoreBonus} contre ${choice.nemesisPreparation.opponentName} et augmentera les chances de finition de ${Math.round(choice.nemesisPreparation.finishChanceBonus * 100)} points.`] : []),
           ...(calloutOpponent ? [`RIVALITÉ CONCRÈTE · ${calloutOpponent.name}, ${calloutOpponent.record}, devient la prochaine opposition visée.`] : []),
@@ -5470,7 +5481,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           ...investmentOutcomes.map((outcome) => `${outcome.success ? 'INVESTISSEMENT RÉUSSI' : 'INVESTISSEMENT EN PERTE'} · ${outcome.title} vaut désormais ${formatMoney(outcome.finalValue)} (${outcome.delta >= 0 ? '+' : ''}${formatMoney(outcome.delta)}).`),
           ...(choice.coachingAction ? [`TRANSMISSION · ${choice.title}.` ] : []),
           ...(choice.tacticalPreparation ? [`GAMEPLAN SPÉCIFIQUE · Défense de lutte ${Math.round(fightCampPreparation.takedownDefense)}/6 · plan low kicks ${Math.round(fightCampPreparation.lowKickGameplan)}/6.`] : []),
-          ...unlockedPersonalityBadges.map((badge) => `BADGE DE PERSONNALITÉ · ${badge} débloqué.`),
+          ...unlockedPersonalityBadges.map((badge) => `BADGE DE PERSONNALITÉ · ${badge} débloqué${badge === choice.forcePersonalityBadge ? ' automatiquement' : ''}.`),
           ...(trainingPlateau ? [`PLATEAU SPORTIF · Le potentiel personnel et le niveau de ligue limitent désormais la progression brute à ${Math.round(trainingCeiling)}.`] : []),
           ...(choice.reaction ? [`${reactionFit.label} : ${choice.title}.`] : []),
           `Contrepartie · ${tradeoff.label}.`,
@@ -5705,6 +5716,8 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         return {
           activeLeagueTitle: titleChangesLeague ? null : current.activeLeagueTitle ?? null,
           careerStats: titleChangesLeague ? closeTitleReign(current.careerStats, current.activeLeagueTitle, current.week) : current.careerStats,
+          gflTitleShotEarned: destination === 'gfl' ? current.gflTitleShotEarned ?? false : false,
+          utcTitleShotEarned: destination === 'utc' ? current.utcTitleShotEarned ?? false : false,
         }
       }
       if (offer.kind === 'national-entry' || offer.kind === 'national-renewal') {
@@ -5974,7 +5987,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
 
       const currentDomains = getDomains(current.traits)
       const badgeName = getStyleBadge(style.id)
-      const badges = [...(current.badges ?? [])]
+      const badges = [...new Set(current.badges ?? [])]
       const badgeProgress = { ...(current.badgeProgress ?? {}) }
       const badgeAlreadyUnlocked = badges.includes(badgeName)
       const styleBadgeEffect = getMmaStyleBadgeEffect(style.id)
@@ -6340,9 +6353,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       let gflRecentResults = [...(current.gflRecentResults ?? [])]
       let gflFinishes = current.gflFinishes ?? 0
       let gflTitleShotBlockedUntil = current.gflTitleShotBlockedUntil ?? 0
+      let gflTitleShotEarned = current.gflTitleShotEarned ?? false
       let utcRankingPoints = current.utcRankingPoints ?? 0
       let utcRecentResults = [...(current.utcRecentResults ?? [])]
       let titleShotBlockedUntil = current.titleShotBlockedUntil ?? 0
+      let utcTitleShotEarned = current.utcTitleShotEarned ?? false
       let gflReentryBlockedUntil = current.gflReentryBlockedUntil ?? 0
       let utcApproachCooldownUntil = current.utcApproachCooldownUntil ?? 0
       let utcRecruitmentAttempts = current.utcRecruitmentAttempts ?? 0
@@ -6537,7 +6552,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         utcRecentResults = [...utcRecentResults, won ? 'W' as const : 'L' as const].slice(-UTC_DISMISSAL_LOSS_STREAK)
       }
 
-      if (current.stageIndex === 6 && !isBmfFight) {
+      if (current.stageIndex === 6 && !isBmfFight && fight.championshipLeague !== 'utc') {
         const previousRank = getPlayerUtcRank(utcRankingPoints)
         const utcOpponentRank = current.scheduledOpponent?.ranking ?? null
         const eliteAcceleration = getEliteCareerAcceleration(false, badges.includes(promisingProspectBadge))
@@ -6547,16 +6562,18 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         utcRankingPoints = clamp(utcRankingPoints + rankingChange, 0, 32)
         if (won) utcWins += 1
         const nextRank = getPlayerUtcRank(utcRankingPoints)
-        const hasPromisingProspect = badges.includes(promisingProspectBadge)
-        const hasEliteSpecialty = hasEliteMmaSpecialty(style.id, traits, 'utc')
-        const titleEvaluationOverall = getOverall(traits)
-        if (won && isUtcTitleShotEligible(nextRank, utcRecentResults, getProfessionalWinRate(record), titleEvaluationOverall, current.week, titleShotBlockedUntil, hasPromisingProspect, hasEliteSpecialty)) {
+        const contenderEliminatorWon = earnsTitleShotAfterContenderWin(
+          nextRank,
+          utcOpponentRank,
+          won,
+          easierMatchup,
+          current.week,
+          titleShotBlockedUntil,
+        )
+        if (contenderEliminatorWon) {
           stageIndex = 7
-          contractJournal.push(hasPromisingProspect
-            ? 'PLACE #1 CONFIRMÉE · Le statut Pépite prometteuse transforme deux victoires UTC consécutives en chance anticipée pour la ceinture.'
-            : hasEliteSpecialty
-              ? 'PLACE #1 CONFIRMÉE · Deux victoires sur les trois derniers combats UTC, au moins 72 % de victoires professionnelles et une spécialité réellement élite ouvrent la chance au titre malgré un overall plus comprimé.'
-              : 'PLACE #1 CONFIRMÉE · Deux victoires sur les trois derniers combats UTC, au moins 72 % de victoires professionnelles et un niveau 85+ ouvrent la fenêtre pour la ceinture.')
+          utcTitleShotEarned = true
+          contractJournal.push(`ÉLIMINATOIRE UTC VALIDÉE · La victoire sur le #${utcOpponentRank} confirme votre statut de prétendant #2. Le prochain combat sera obligatoirement contre le champion #1.`)
         } else if (won) {
           contractJournal.push(nextRank
             ? `Classement UTC : progression vers la place #${nextRank} (${utcRankingPoints}/32 points).`
@@ -6567,21 +6584,24 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             : previousRank ? 'La défaite provoque une sortie du Top 15 UTC.' : 'La défaite retarde l’entrée dans le Top 15 UTC.')
         }
       }
-      if (current.stageIndex === 7 && !won && !isBmfFight) {
+      if (fight.championshipLeague === 'utc' && !fight.titleDefense && !won && !isBmfFight) {
         stageIndex = 6
         utcRankingPoints = 20
         titleShotBlockedUntil = current.week + 12
-        contractJournal.push(`Le combat pour la ceinture est perdu : retour #${getPlayerUtcRank(utcRankingPoints) ?? 7} et nouvelle série qualificative obligatoire après douze mois de blocage.`)
+        utcTitleShotEarned = false
+        contractJournal.push(`Le combat pour la ceinture est perdu : retour #${getLeagueStandingRank(getPlayerUtcRank(utcRankingPoints)) ?? 7} et nouvelle éliminatoire Top 3 obligatoire après douze mois de blocage.`)
       }
-      if (current.stageIndex === 7 && won && fight.championshipLeague === 'utc' && !fight.titleDefense && !isBmfFight) {
+      if (fight.championshipLeague === 'utc' && won && !fight.titleDefense && !isBmfFight) {
         stageIndex = 8
         utcRankingPoints = 32
+        utcTitleShotEarned = false
         contractJournal.push('SOMMET UTC · Le champion #1 est battu : la ceinture est remportée et le règne commence.')
       }
       if (current.stageIndex === 8 && !won && !isBmfFight) {
         stageIndex = 6
         utcRankingPoints = 26
         titleShotBlockedUntil = current.week + 18
+        utcTitleShotEarned = false
         contractJournal.push('La ceinture UTC est perdue : retour #4 et fermeture de la route au titre pendant dix-huit mois.')
       }
 
@@ -6589,8 +6609,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         const gflChampionAfterFight = (current.activeLeagueTitle === 'gfl' && !(fight.titleDefense && !won))
           || (fight.championshipLeague === 'gfl' && won)
         const previousGflRank = getPlayerGflRank(gflRankingPoints)
+        const gflOpponentRank = current.scheduledOpponent?.ranking ?? null
         const gflRankingChange = won
-          ? easierMatchup ? 1 : getRankedWinPointGain('gfl', finish, current.scheduledOpponent?.ranking ?? null, previousGflRank)
+          ? easierMatchup ? 1 : getRankedWinPointGain('gfl', finish, gflOpponentRank, previousGflRank)
           : previousGflRank && previousGflRank <= 5 ? -5 : -4
         gflRankingPoints = clamp(gflRankingPoints + gflRankingChange, 0, 32)
         if (fight.championshipLeague === 'gfl' && won) gflRankingPoints = 32
@@ -6601,13 +6622,27 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           gflRankingPoints = 22
           gflRecentResults = ['L']
           gflTitleShotBlockedUntil = current.week + 12
-          contractJournal.push('TITLE SHOT GFL PERDU · Retour #6, douze mois de blocage et quatre nouvelles victoires consécutives exigées.')
+          gflTitleShotEarned = false
+          contractJournal.push('TITLE SHOT GFL PERDU · Retour #6, douze mois de blocage puis une nouvelle victoire éliminatoire contre un membre du Top 3 exigée.')
         }
         const nextGflRank = getPlayerGflRank(gflRankingPoints)
+        const contenderEliminatorWon = !fight.championshipLeague && earnsTitleShotAfterContenderWin(
+          nextGflRank,
+          gflOpponentRank,
+          won,
+          easierMatchup,
+          current.week,
+          gflTitleShotBlockedUntil,
+        )
+        if (fight.championshipLeague === 'gfl') gflTitleShotEarned = false
+        else if (contenderEliminatorWon) gflTitleShotEarned = true
         if (won) {
           contractJournal.push(nextGflRank
             ? `Classement GFL : progression vers la place #${nextGflRank} (${gflRankingPoints}/32 points).`
             : `Victoire GFL non classée : ${gflRankingPoints}/4 points nécessaires pour entrer dans le Top 15.`)
+          if (contenderEliminatorWon) {
+            contractJournal.push(`ÉLIMINATOIRE GFL VALIDÉE · La victoire sur le #${gflOpponentRank} confirme votre statut de prétendant #2. Le prochain combat sera obligatoirement contre le champion #1.`)
+          }
         } else {
           contractJournal.push(previousGflRank && nextGflRank
             ? `Classement GFL : recul de #${previousGflRank} à #${nextGflRank} après la défaite.`
@@ -7027,9 +7062,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         gflRecentResults,
         gflFinishes,
         gflTitleShotBlockedUntil,
+        gflTitleShotEarned,
         utcRankingPoints,
         utcRecentResults,
         titleShotBlockedUntil,
+        utcTitleShotEarned,
         activeLeagueTitle,
         gflReentryBlockedUntil,
         utcApproachCooldownUntil,
@@ -7136,7 +7173,10 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       const rounds = [...fight.rounds, roundResult]
       if (fight.round < 3) return { ...current, nightclubFight: { round: fight.round + 1, rounds } }
 
+      const previousPersonalityBadgeHistory = [...new Set([...(current.personalityBadgeHistory ?? []), ...(current.personalityBadges ?? [])])]
+      const badBoyUnlocked = !previousPersonalityBadgeHistory.includes('Bad Boy')
       const personalityBadges = ['Bad Boy', ...(current.personalityBadges ?? []).filter((badge) => badge !== 'Bad Boy')].slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
+      const personalityBadgeHistory = [...new Set([...previousPersonalityBadgeHistory, 'Bad Boy'])]
       const badges = [...new Set([...(current.badges ?? []), 'KO de la soirée'])]
       const currentFollowers = current.followers ?? getFollowerCount(current.traits.notoriety)
       const followersGained = getDecisionFollowerDelta({
@@ -7149,15 +7189,19 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       return {
         ...current,
         phase: 'nightclub-result',
-        nightclubFight: { round: 3, rounds },
+        nightclubFight: { round: 3, rounds, badgeUnlocked: badBoyUnlocked },
         personalityBadges,
+        personalityBadgeHistory,
         badges,
         traits: { ...current.traits, notoriety: clamp(current.traits.notoriety + 8), confidence: clamp(current.traits.confidence + 5), discipline: clamp(current.traits.discipline - 4) },
         followers: Math.max(0, currentFollowers + followersGained),
         controversy: clamp((current.controversy ?? 0) + 24),
         teamTrust: clamp((current.teamTrust ?? 65) - 10),
         mediaBuzz: 14,
-        journal: ['BAD BOY · La vidéo du KO en soirée devient virale. Le badge Bad Boy est débloqué automatiquement.', ...current.journal].slice(0, 6),
+        journal: [
+          ...(badBoyUnlocked ? ['BAD BOY · La vidéo du KO en soirée devient virale. Le badge Bad Boy est débloqué automatiquement.'] : []),
+          ...current.journal,
+        ].slice(0, 6),
       }
     })
   }
@@ -7710,14 +7754,14 @@ export default function MmaCareerGame({ identity, style, physical, background, i
   }
 
   return (
-    <main className={`mma-career mma-tier-${stage.tier} mma-phase-${progress.phase}`} style={{ '--gym-scene': `url(${gymMma})` } as CSSProperties}>
+    <main className={`mma-career mma-tier-${stage.tier} mma-phase-${progress.phase} mma-prestige-${currentLeaguePrestige}`} style={{ '--gym-scene': `url(${gymMma})` } as CSSProperties}>
       <header className="mma-topbar">
         <div className="mma-fighter-id">
           <CountryFlag countryId={background.country.id} countryName={background.country.title} className="mma-flag" />
           <div>
             <span>FIGHTER CAREER · MMA</span>
             <strong>{formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname)}</strong>
-            <small>{progress.weightClassChallenge && ['weight-camp', 'weight-fight', 'weight-result'].includes(progress.phase) ? progress.weightClassChallenge.targetDivisionTitle : physical.weightClass.title} · {style.shortName} · {currentLeagueDisplay} · {careerDate.label}</small>
+            <small>{progress.weightClassChallenge && ['weight-camp', 'weight-fight', 'weight-result'].includes(progress.phase) ? progress.weightClassChallenge.targetDivisionTitle : physical.weightClass.title} · {style.shortName} · <em className="mma-current-league-label">{currentLeagueDisplay}</em> · {careerDate.label}</small>
           </div>
         </div>
         <div className="mma-top-stats">
@@ -7765,7 +7809,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       ) : progress.phase === 'fight' && progress.activeFight ? (
         <FightScreen fight={progress.activeFight} identity={identity} nickname={progress.fighterNickname} domains={domains} styleId={style.id} badges={progress.badges ?? []} onPlan={playRound} />
       ) : progress.phase === 'result' && progress.lastResult && progress.activeFight ? (
-        <ResultScreen identity={identity} nickname={progress.fighterNickname} result={progress.lastResult} rounds={progress.activeFight.rounds} format={progress.activeFight.format ?? (progress.activeFight.totalRounds === 1 ? 'condensed' : progress.activeFight.totalRounds === 5 ? 'title' : 'major')} controversy={progress.controversy ?? 0} followerCount={progress.followers ?? getFollowerCount(progress.traits.notoriety)} onContinue={returnToGym} />
+        <ResultScreen identity={identity} nickname={progress.fighterNickname} result={progress.lastResult} rounds={progress.activeFight.rounds} format={progress.activeFight.format ?? (progress.activeFight.totalRounds === 1 ? 'condensed' : progress.activeFight.totalRounds === 5 ? 'title' : 'major')} onContinue={returnToGym} />
       ) : (
         <div className="mma-dashboard">
           <section className={`mma-main-panel career-question-${questionCategorySlug}${showFinancialNarrativeVisual ? ' has-wealth-scene' : ''}`}>
@@ -7783,7 +7827,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             </div>
 
             {pendingContractOffer ? (
-              <section className="mma-contract-offer">
+              <section className={`mma-contract-offer mma-prestige-${pendingOfferPrestige}`}>
                 <span className="mma-kicker">DÉCISION DE CARRIÈRE · CONTRAT</span>
                 <h2>{pendingContractOffer.title}</h2>
                 <p>{pendingContractOffer.detail}</p>
@@ -7929,7 +7973,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               </section>
             ) : null}
 
-            <div className="mma-current-championship">
+            <div className={`mma-current-championship mma-prestige-${currentLeaguePrestige}`}>
               <span>CHAMPIONNAT ACTUEL</span>
               <strong>{currentLeagueName}</strong>
               <small>{isFreeAgent ? `Prospection · pas avant ${getCareerCalendar(contractMarket?.nextOfferMonth ?? progress.week).label} et après ${contractMarket?.questionsBeforeNextOffer ?? 0} décisions` : `Prochain combat · ${scheduledFightDate.label}`}</small>
@@ -7988,11 +8032,10 @@ export default function MmaCareerGame({ identity, style, physical, background, i
 
                 {currentQuestion.category === 'Média' ? (
                   <>
-                    <MediaEventPost
+                    <MediaFormatStage
                       question={currentQuestion}
                       opponentName={mediaRivalProfile.name}
                       fighterName={formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname)}
-                      seed={(progress.opponentSeed ?? 1) + (progress.decisionCount ?? 0) * 37}
                       followerCount={progress.followers ?? getFollowerCount(notoriety)}
                     />
                     <MediaStoryInsert
@@ -8088,7 +8131,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           <aside className={`mma-journal ${showCareerFile ? 'is-open' : ''}`} aria-hidden={!showCareerFile}>
             <button type="button" className="mma-file-close" onClick={() => setShowCareerFile(false)}>Fermer ×</button>
             <span className="mma-kicker">TABLEAU DE BORD DU COMBATTANT</span>
-            <section className="mma-league-card mma-league-card-compact">
+            <section className={`mma-league-card mma-league-card-compact mma-prestige-${currentLeaguePrestige}`}>
               <span className="mma-kicker">LIGUE ACTUELLE</span>
               <strong>{currentLeagueName}</strong>
               <p>{stage.objective}</p>
@@ -8102,7 +8145,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               <p>Base · {campCity}, {countries.find((country) => country.id === activeCountryId)?.title ?? leagueRoute.countryName} · spécialité {progress.teamFocus === 'striking' ? 'pied-poing' : progress.teamFocus === 'wrestling' ? 'lutte' : progress.teamFocus === 'ground' ? 'sol' : 'MMA complet'}{getMmaCountrySpecialization(activeCountryId) ? ` · école locale ${getMmaCountrySpecialization(activeCountryId)?.label}` : ''}</p>
             </section>
             {activeContract ? (
-              <section className="mma-contract-status">
+              <section className={`mma-contract-status mma-prestige-${currentLeaguePrestige}`}>
                 <span className="mma-kicker">CONTRAT {activeContract.league.toUpperCase()} · CYCLE {activeContract.cycle}</span>
                 <small>{currentLeagueName}</small>
                 <strong>{activeContract.completed} / {activeContract.totalFights} combats effectués</strong>
@@ -8110,7 +8153,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                 <div><i style={{ width: `${(activeContract.completed / activeContract.totalFights) * 100}%` }} /></div>
               </section>
             ) : isFreeAgent ? (
-              <section className="mma-contract-status mma-free-agent-status">
+              <section className="mma-contract-status mma-free-agent-status mma-prestige-minor">
                 <span className="mma-kicker">AGENT LIBRE</span>
                 <small>Aucun contrat actif · aucun combat programmé</small>
                 <strong>Prospection en cours · aucune offre avant {getCareerCalendar(contractMarket?.nextOfferMonth ?? progress.week).label}</strong>
@@ -8208,11 +8251,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
             {progress.stageIndex >= 4 ? <details className="mma-side-drawer mma-ranking-drawer">
               <summary><span>Classement de la ligue</span><small>{progress.stageIndex >= 6 ? 'Top 15 UTC' : progress.stageIndex === 5 ? 'Top 15 GFL' : `Top 15 · ${leagueRoute.proPrivate}`}</small></summary>
               {progress.stageIndex >= 6 ? (
-                <div className="mma-ranking-card">
+                <div className="mma-ranking-card mma-prestige-utc">
                 <small>TOP 15 · UNITED TITAN CHAMPIONSHIP</small>
                 <div className="mma-player-ranking"><span>VOTRE STATUT</span><strong>{progress.bmfArc?.status === 'won'
                   ? `Champion BMF · ${progress.activeLeagueTitle === 'utc' || progress.stageIndex === 8 ? 'également champion UTC #1' : displayedUtcRank ? `classement UTC #${displayedUtcRank}` : 'hors classement UTC'}`
-                  : progress.activeLeagueTitle === 'utc' || progress.stageIndex === 8 ? 'Champion UTC · #1' : progress.stageIndex === 7 ? 'Prétendant #2 · title shot contre le champion' : displayedUtcRank ? `#${displayedUtcRank} · ${utcRankingPoints}/32 pts` : `Non classé · ${utcRankingPoints}/4 pts`}</strong></div>
+                  : progress.activeLeagueTitle === 'utc' || progress.stageIndex === 8 ? 'Champion UTC · #1' : projectedLeagueTitleFight ? 'Prétendant #2 · title shot contre le champion' : displayedUtcRank ? `#${displayedUtcRank} · ${utcRankingPoints}/32 pts` : `Non classé · ${utcRankingPoints}/4 pts`}</strong></div>
                 <ol>
                   {utcRankingNames.map((name, index) => {
                     const rank = index + 1
@@ -8223,7 +8266,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                 </ol>
               </div>
               ) : progress.stageIndex === 5 ? (
-              <div className="mma-ranking-card">
+              <div className="mma-ranking-card mma-prestige-gfl">
                 <small>TOP 15 · GLOBAL FIGHTERS LEAGUE</small>
                 <div className="mma-player-ranking"><span>VOTRE STATUT</span><strong>{progress.activeLeagueTitle === 'gfl' ? 'Champion GFL · #1' : projectedLeagueTitleFight ? 'Prétendant #2 · title shot contre le champion' : displayedGflRank ? `#${displayedGflRank} · ${gflRankingPoints}/32 pts` : `Non classé · ${gflRankingPoints}/4 pts`}</strong></div>
                 <ol>
@@ -8236,7 +8279,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
                 </ol>
               </div>
               ) : (
-              <div className="mma-ranking-card">
+              <div className="mma-ranking-card mma-prestige-minor">
                 <small>TOP 15 · {leagueRoute.proPrivate}</small>
                 <div className="mma-player-ranking"><span>VOTRE STATUT</span><strong>{progress.activeLeagueTitle === 'private' ? `Champion ${leagueRoute.proPrivate} · #1` : displayedPrivateRank && displayedPrivateRank <= 2 ? `Prétendant #${displayedPrivateRank} · title shot` : displayedPrivateRank ? `#${displayedPrivateRank} · ${privateRankingPoints}/32 pts` : `Non classé · ${privateRankingPoints}/4 pts`}</strong></div>
                 <ol>
@@ -8558,7 +8601,7 @@ function DecisionRevealScreen({ reveal, progress, onContinue }: { reveal: Decisi
   const investmentDelta = Math.round(nextFinances.investments - reveal.before.investments)
   if (reveal.questionCategory === 'Finance' && investmentDelta) outcomes.push({ label: 'Patrimoine investi', value: `${investmentDelta > 0 ? '+' : '-'}${formatMoney(Math.abs(investmentDelta))}`, direction: investmentDelta > 0 ? 'positive' : 'negative' })
 
-  const nextBadges = [...(progress.badges ?? []), ...(progress.personalityBadges ?? [])]
+  const nextBadges = [...new Set([...(progress.badges ?? []), ...(progress.personalityBadges ?? [])])]
   nextBadges.filter((badge) => !reveal.before.badges.includes(badge)).forEach((badge) => outcomes.push({ label: 'Badge débloqué', value: badge, direction: 'positive' }))
   if (progress.activeInjury?.name && progress.activeInjury.name !== reveal.before.injuryName) outcomes.push({ label: 'Blessure', value: progress.activeInjury.name, direction: 'negative' })
 
@@ -8604,10 +8647,10 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
   const bestVictory = getBestVictory(fightHistory)
   const careerBiography = getCareerBiography(identity, background, progress, effectiveRetirementAge, peakLeague)
   const combatProfile = getMmaCombatProfile(progress.traits)
-  const activeLegacyBadges = [
+  const activeLegacyBadges = [...new Set([
     ...(progress.personalityBadges ?? []).slice(0, MAX_ACTIVE_PERSONALITY_BADGES),
     ...(progress.badges ?? []).map(getMmaBadgeDefinition).filter((badge) => badge.gameplayStatus === 'active').map((badge) => badge.title),
-  ]
+  ])]
   const recordedMmaFights = fightHistory.filter((fight) => fight.combatType === 'MMA').length
   const archivedFightCount = Math.max(0, wins + losses - recordedMmaFights)
   const shareText = [
@@ -8987,6 +9030,76 @@ function getMediaAvatar(name: string) {
   return name.split(/\s+/).filter(Boolean).map((part) => part.replace(/[^\p{L}\p{N}]/gu, '')[0]).filter(Boolean).join('').slice(0, 2).toUpperCase() || 'FF'
 }
 
+function getQuestionMediaFormat(question: CampQuestion): MmaMediaFormat {
+  if (question.mediaFormat) return question.mediaFormat
+  const subject = `${question.title} ${question.prompt}`.toLocaleLowerCase('fr')
+  if (/documentaire|tournage|plateforme/.test(subject)) return 'documentary'
+  if (/vidéo amateur|video amateur|filmée? au téléphone|filmé au téléphone/.test(subject)) return /bad buzz|polémique|sortie? de son contexte/.test(subject) ? 'amateur-bad-buzz' : 'amateur-buzz'
+  if (/podcast|youtube|chaîne vidéo|chaine video/.test(subject)) return 'youtube'
+  if (/conférence|conference|media day|pesée|pesee/.test(subject)) return 'press-conference'
+  if (/plateau|télévision|television|matinale|émission|emission|chaîne|chaine/.test(subject)) return 'television'
+  return 'social'
+}
+
+function MediaFormatStage({ question, opponentName, fighterName, followerCount }: { question: CampQuestion; opponentName: string; fighterName: string; followerCount: number }) {
+  const format = getQuestionMediaFormat(question)
+  if (format === 'social') return <MediaEventPost question={question} opponentName={opponentName} fighterName={fighterName} seed={question.title.length * 97} followerCount={followerCount} />
+
+  if (format === 'television') return (
+    <section className="mma-media-format-stage format-television" aria-label="Passage télévisé en direct">
+      <header><strong>FIGHT NIGHT <i>LIVE</i></strong><span>● EN DIRECT</span></header>
+      <div className="mma-tv-studio">
+        <span className="mma-tv-host" aria-hidden="true">TV</span>
+        <div><small>LE GRAND ENTRETIEN</small><h3>{question.title}</h3><p>« {question.prompt} »</p></div>
+      </div>
+      <footer><b>{fighterName.toUpperCase()}</b><span>INVITÉ · STAR DU MMA</span><small>{formatFollowerCount(followerCount)} abonnés suivent la séquence</small></footer>
+    </section>
+  )
+
+  if (format === 'press-conference') return (
+    <section className="mma-media-format-stage format-press" aria-label="Conférence de presse">
+      <div className="mma-press-backdrop" aria-hidden="true"><span>UTC</span><span>FIGHT WEEK</span><span>UTC</span><span>FIGHT WEEK</span></div>
+      <header><span>CONFÉRENCE DE PRESSE · EN DIRECT</span><b>REC ●</b></header>
+      <div className="mma-press-stage">
+        <div className="mma-press-mics" aria-hidden="true"><i /><i /><i /></div>
+        <h3>{question.title}</h3><p>{question.prompt}</p>
+      </div>
+      <footer><strong>{fighterName}</strong><span>Face à la presse · {opponentName} dans la salle</span></footer>
+    </section>
+  )
+
+  if (format === 'youtube') return (
+    <section className="mma-media-format-stage format-youtube" aria-label="Podcast vidéo sur YouTube">
+      <div className="mma-youtube-player">
+        <header><span>● REC</span><b>2:04:18</b></header>
+        <div><i aria-hidden="true">▶</i><span>FIGHT TALK</span><strong>{fighterName}</strong><small>SANS FILTRE</small></div>
+        <footer><i><b /></i><span>01:16:42 / 02:04:18</span><b>HD</b></footer>
+      </div>
+      <div className="mma-youtube-meta"><span>FT</span><div><h3>{question.title}</h3><p>{question.prompt}</p><small>{formatFollowerCount(Math.max(12_000, followerCount * 2))} vues · Première aujourd’hui</small></div></div>
+    </section>
+  )
+
+  if (format === 'documentary') return (
+    <section className="mma-media-format-stage format-documentary" aria-label="Tournage documentaire">
+      <header><span>ORIGINAL DOCUMENTARY</span><b>REC ●</b></header>
+      <div><small>DANS L’OMBRE DE LA CAGE</small><h3>{fighterName}</h3><p>{question.prompt}</p></div>
+      <footer><span>ACCÈS EXCLUSIF · CAMP · VESTIAIRE · ENTOURAGE</span><b>ÉPISODE 01</b></footer>
+    </section>
+  )
+
+  const badBuzz = format === 'amateur-bad-buzz'
+  return (
+    <section className={`mma-media-format-stage format-amateur ${badBuzz ? 'is-bad-buzz' : 'is-positive-buzz'}`} aria-label={badBuzz ? 'Vidéo amateur provoquant un bad buzz' : 'Vidéo amateur devenue virale'}>
+      <div className="mma-amateur-phone">
+        <header><span>9:41</span><b>● ● ●</b></header>
+        <div className="mma-amateur-video"><span aria-hidden="true">▶</span><i>VIDÉO AMATEUR</i><small>Image tremblante · son original</small></div>
+        <footer><span>♡</span><span>◌</span><span>↗</span></footer>
+      </div>
+      <div className="mma-amateur-copy"><span>{badBuzz ? 'BAD BUZZ · LE CLIP DIVISE' : 'BUZZ · LA SÉQUENCE TOUCHE LE PUBLIC'}</span><h3>{question.title}</h3><p>{question.prompt}</p><small>{formatFollowerCount(Math.max(8_500, followerCount))} vues en moins d’une heure</small></div>
+    </section>
+  )
+}
+
 function getMediaPostPresentation(question: CampQuestion, opponentName: string, fighterName: string): MediaPostPresentation {
   const subject = `${question.title} ${question.prompt}`.toLocaleLowerCase('fr')
   const fighterLastName = fighterName.split(' ').at(-1) ?? fighterName
@@ -9148,8 +9261,29 @@ function MediaReactionGrid({ fighterName, opponentName, result }: { fighterName:
   )
 }
 
+function MediaAudiencePulse({ format, fighterName }: { format: MmaMediaFormat; fighterName: string }) {
+  const shortName = fighterName.split(' ').at(-1) ?? fighterName
+  const label = format === 'youtube' ? 'CHAT DU PODCAST' : format === 'amateur-bad-buzz' ? 'LE CLIP DIVISE LES RÉSEAUX' : format === 'amateur-buzz' ? 'LA VIDÉO PREND DE L’AMPLEUR' : 'RÉACTIONS EN DIRECT'
+  const comments = format === 'youtube'
+    ? [`Enfin un format long avec ${shortName}.`, 'On veut les vraies histoires du vestiaire.', 'Le premier extrait va tourner partout.']
+    : format === 'amateur-bad-buzz'
+      ? ['Il manque clairement le début de la vidéo.', 'Un champion doit mieux gérer ce genre de moment.', 'La réponse du camp est attendue maintenant.']
+      : [`Cette séquence montre une autre facette de ${shortName}.`, 'Enfin une vidéo qui ne ressemble pas à une publicité.', 'Le club entier va profiter de ce buzz.']
+  return (
+    <section className={`mma-media-audience-pulse pulse-${format}`}>
+      <header><span>{label}</span><small>Actualisation en direct</small></header>
+      <div>{comments.map((comment, index) => <p key={comment}><b>@{['CageCulture', 'FightTalk', 'CornerFR'][index]}</b><span>{comment}</span><i>{12 + index * 9} s</i></p>)}</div>
+    </section>
+  )
+}
+
 function MediaStoryInsert({ question, opponentName, fighterName, winChance, seed }: { question: CampQuestion; opponentName: string; fighterName: string; winChance: number; seed: number }) {
   const subject = `${question.title} ${question.prompt}`.toLocaleLowerCase('fr')
+  const format = getQuestionMediaFormat(question)
+  if (format === 'youtube' || format === 'amateur-buzz' || format === 'amateur-bad-buzz') return <MediaAudiencePulse format={format} fighterName={fighterName} />
+  if (format === 'television') return <MediaBreakingNotification fighterName={fighterName} opponentName={opponentName} label="PASSAGE TV EN DIRECT" />
+  if (format === 'documentary') return <MediaBreakingNotification fighterName={fighterName} opponentName={opponentName} label="TOURNAGE EXCLUSIF ANNONCÉ" />
+  if (format === 'press-conference') return <MediaFanPoll fighterName={fighterName} opponentName={opponentName} winChance={winChance} seed={seed} />
   if (/rival|adversaire|provo|défi|combat/.test(subject)) return <MediaFanPoll fighterName={fighterName} opponentName={opponentName} winChance={winChance} seed={seed} />
   if (/sponsor|marque|partenariat|campagne/.test(subject)) return <MediaSponsorPost fighterName={fighterName} />
   if (/rumeur|fuite|retraite|capture/.test(subject)) return <MediaLeakCard fighterName={fighterName} opponentName={opponentName} />
@@ -9157,9 +9291,20 @@ function MediaStoryInsert({ question, opponentName, fighterName, winChance, seed
 }
 
 function MediaReplyThread({ question, fighterName, cash, disabled, onChoose }: { question: CampQuestion; fighterName: string; cash: number; disabled: boolean; onChoose: (choice: CampQuestionChoice) => void }) {
+  const format = getQuestionMediaFormat(question)
+  const actionLabel: Record<MmaMediaFormat, string> = {
+    social: 'RÉPONDRE EN TANT QUE',
+    television: 'CHOISIR VOTRE PRISE DE PAROLE',
+    'press-conference': 'RÉPONDRE FACE AUX MICROS',
+    youtube: 'CHOISIR LE TON DU PODCAST',
+    'amateur-buzz': 'RÉAGIR À LA VIDÉO EN TANT QUE',
+    'amateur-bad-buzz': 'GÉRER LA CRISE EN TANT QUE',
+    documentary: 'FIXER LES LIMITES DU TOURNAGE',
+  }
+  const buttonLabel = format === 'social' ? 'Publier cette réponse →' : format === 'documentary' ? 'Valider cet accès →' : format.startsWith('amateur') ? 'Choisir cette réaction →' : 'Donner cette réponse →'
   return (
-    <section className="mma-media-reply-thread">
-      <header><span className="mma-media-avatar">{getMediaAvatar(fighterName)}</span><div><small>RÉPONDRE EN TANT QUE</small><strong>{fighterName} <i>✓</i></strong></div></header>
+    <section className={`mma-media-reply-thread reply-${format}`}>
+      <header><span className="mma-media-avatar">{getMediaAvatar(fighterName)}</span><div><small>{actionLabel[format]}</small><strong>{fighterName} <i>✓</i></strong></div></header>
       <p>{question.prompt}</p>
       <div className="mma-media-reply-options">
         {question.choices.map((choice) => {
@@ -9168,26 +9313,13 @@ function MediaReplyThread({ question, fighterName, cash, disabled, onChoose }: {
           return (
             <button type="button" className={`choice-tone-${choiceTone.tone}`} key={choice.id} onClick={() => onChoose(choice)} disabled={unavailable || disabled}>
               <span className="mma-reply-line" aria-hidden="true" />
-              <i>{choiceTone.label}</i><strong>{choice.title}</strong><small>Publier cette réponse →</small>
+              <i>{choiceTone.label}</i><strong>{choice.title}</strong><small>{buttonLabel}</small>
               {unavailable ? <em>Trésorerie insuffisante</em> : null}
             </button>
           )
         })}
       </div>
       <footer>Chaque réponse modifie réellement votre image, votre relation avec le staff et parfois le prochain combat.</footer>
-    </section>
-  )
-}
-
-function PostFightMediaWall({ fighterName, result, controversy, followerCount }: { fighterName: string; result: FightResult; controversy: number; followerCount: number }) {
-  const showLeak = controversy >= 40 || !result.won || /décision|points/i.test(result.method)
-  return (
-    <section className="mma-postfight-media">
-      <header><span>FIGHT FEED · APRÈS-COMBAT</span><strong>{formatFollowerCount(followerCount)} abonnés suivent les réactions en direct</strong></header>
-      <MediaBreakingNotification fighterName={fighterName} opponentName={result.opponent} label={result.won ? 'RÉSULTAT CONFIRMÉ' : 'COUP DE TONNERRE'} />
-      {(result.sponsorEarned ?? 0) > 0 || controversy >= 55 ? <MediaSponsorPost fighterName={fighterName} won={result.won} controversy={controversy} amount={result.sponsorEarned ?? 0} /> : null}
-      {showLeak ? <MediaLeakCard fighterName={fighterName} opponentName={result.opponent} controversy={controversy} /> : null}
-      <MediaReactionGrid fighterName={fighterName} opponentName={result.opponent} result={result} />
     </section>
   )
 }
@@ -9269,7 +9401,7 @@ function NightclubFightResult({ identity, fight, onContinue }: { identity: Fight
     <section className="mma-result-screen victory mma-nightclub-result">
       <span className="mma-kicker">LA VIDÉO FAIT LE TOUR DES RÉSEAUX</span><h1>KO EN SOIRÉE</h1>
       <h2>{identity.firstName} {identity.lastName} impose la différence de niveau</h2><strong>Crochet final · Round 3</strong>
-      <div className="mma-promotion"><small>BADGE DE PERSONNALITÉ DÉBLOQUÉ</small><strong>◆ BAD BOY</strong></div>
+      {fight.badgeUnlocked ? <div className="mma-promotion"><small>BADGE DE PERSONNALITÉ DÉBLOQUÉ</small><strong>◆ BAD BOY</strong></div> : null}
       <div className="mma-result-rounds">{fight.rounds.map((round) => <div key={round.round}><span>ROUND {round.round} · GAGNÉ</span><p>{round.text}</p></div>)}</div>
       <p>Notoriété en hausse, mais controverse, confiance du staff et intérêt de certains sponsors sont désormais affectés.</p>
       <button type="button" onClick={onContinue}>Assumer les conséquences</button>
@@ -9277,9 +9409,8 @@ function NightclubFightResult({ identity, fight, onContinue }: { identity: Fight
   )
 }
 
-function ResultScreen({ identity, nickname, result, rounds, format, controversy, followerCount, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; format: FightFormat; controversy: number; followerCount: number; onContinue: () => void }) {
-  const fighterName = formatFighterName(identity.firstName, identity.lastName, nickname)
-  if (result.championshipWon) return <ChampionshipVictoryScreen identity={identity} nickname={nickname} result={result} rounds={rounds} controversy={controversy} followerCount={followerCount} onContinue={onContinue} />
+function ResultScreen({ identity, nickname, result, rounds, format, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; format: FightFormat; onContinue: () => void }) {
+  if (result.championshipWon) return <ChampionshipVictoryScreen identity={identity} nickname={nickname} result={result} rounds={rounds} onContinue={onContinue} />
   return (
     <section className={`mma-result-screen ${result.won ? 'victory' : 'defeat'}`} style={result.won ? { '--result-scene': `url(${internationalBelt})` } as CSSProperties : undefined}>
       {result.won ? <div className="mma-victory-atmosphere" aria-hidden="true"><i /><i /><i /></div> : null}
@@ -9304,7 +9435,6 @@ function ResultScreen({ identity, nickname, result, rounds, format, controversy,
       {(result.followersGained ?? 0) > 0 ? <div className="mma-promotion"><small>AUDIENCE EN HAUSSE</small><strong>+{formatFollowerCount(result.followersGained ?? 0)} abonnés</strong></div> : null}
       {(result.followersGained ?? 0) < 0 ? <div className="mma-promotion"><small>AUDIENCE EN BAISSE</small><strong>−{formatFollowerCount(Math.abs(result.followersGained ?? 0))} abonnés</strong></div> : null}
       {result.contractConsequence ? <div className="mma-promotion"><small>CONSÉQUENCE CONTRACTUELLE</small><strong>{result.contractConsequence}</strong></div> : null}
-      <PostFightMediaWall fighterName={fighterName} result={result} controversy={controversy} followerCount={followerCount} />
       <div className="mma-result-rounds">
         {rounds.map((round) => <div key={round.round}><span>{format === 'condensed' ? 'DÉCISION GLOBALE' : `ROUND ${round.round}`} · {round.won ? 'GAGNÉ' : 'PERDU'}</span><p>{round.text}</p>{round.event ? <strong>{round.event}</strong> : null}{round.badgeNote ? <small>{round.badgeNote}</small> : null}</div>)}
       </div>
@@ -9314,7 +9444,7 @@ function ResultScreen({ identity, nickname, result, rounds, format, controversy,
   )
 }
 
-function ChampionshipVictoryScreen({ identity, nickname, result, rounds, controversy = 0, followerCount = 0, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; controversy?: number; followerCount?: number; onContinue: () => void }) {
+function ChampionshipVictoryScreen({ identity, nickname, result, rounds, onContinue }: { identity: FighterIdentity; nickname?: string | null; result: FightResult; rounds: RoundResult[]; onContinue: () => void }) {
   const isBmf = result.specialChampionshipWon === 'bmf'
   const isUtc = Boolean(result.championshipWon && /\bUTC\b/i.test(result.championshipWon))
   return (
@@ -9343,7 +9473,6 @@ function ChampionshipVictoryScreen({ identity, nickname, result, rounds, controv
           {result.championshipLegacyEvents?.map((event) => <strong key={event}>{event}</strong>)}
         </div>
       ) : null}
-      <PostFightMediaWall fighterName={formatFighterName(identity.firstName, identity.lastName, nickname)} result={result} controversy={controversy} followerCount={followerCount} />
       {result.promotion ? <div className="mma-champion-era"><small>UNE NOUVELLE ÈRE COMMENCE</small><strong>{result.promotion}</strong></div> : null}
       <button type="button" onClick={onContinue}>Entrer dans l’ère du champion</button>
     </section>

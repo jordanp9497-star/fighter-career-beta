@@ -26,6 +26,37 @@ export interface CareerIdentityModifiers {
 
 export const MAX_ACTIVE_PERSONALITY_BADGES = 2
 
+export function resolvePersonalityBadgeState(
+  activeBadges: string[],
+  unlockedHistory: string[],
+  eligibleBadges: string[],
+  forcedBadge?: string,
+) {
+  const active = [...new Set(activeBadges)].slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
+  const history = [...new Set([...unlockedHistory, ...active])]
+  const eligible = [...new Set(eligibleBadges)]
+  const newlyEligible = eligible.filter((badge) => !active.includes(badge))
+  const badgePool = [...new Set([
+    ...(newlyEligible.length > 0 ? newlyEligible : active),
+    ...active,
+    ...eligible,
+  ])]
+
+  if (forcedBadge) {
+    const replaceIndex = badgePool.indexOf(forcedBadge)
+    if (replaceIndex >= 0) badgePool.splice(replaceIndex, 1)
+    badgePool.unshift(forcedBadge)
+  }
+
+  const nextActiveBadges = badgePool.slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
+  const newlyUnlockedBadges = nextActiveBadges.filter((badge) => !history.includes(badge))
+  return {
+    activeBadges: nextActiveBadges,
+    unlockedHistory: [...new Set([...history, ...nextActiveBadges])],
+    newlyUnlockedBadges,
+  }
+}
+
 type BadgeModifierKey = Exclude<keyof CareerIdentityModifiers, 'title' | 'description'>
 
 interface PersonalityBadgeDefinition {

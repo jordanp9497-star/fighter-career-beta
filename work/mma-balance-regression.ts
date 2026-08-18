@@ -1,12 +1,13 @@
-import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getAvailableOpponentRank, getBmfNotorietyDelta, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentInput } from '../src/mmaBalance'
+import { canOfferBmfChampionship, countsTowardLeagueContract, earnsTitleShotAfterContenderWin, evaluateUtcRecruitment, getAvailableOpponentRank, getBmfNotorietyDelta, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentInput } from '../src/mmaBalance'
 import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown, shouldPrioritizeUtcAfterGflRenewal } from '../src/mmaContractMarket'
 import { canAffordCareerRelocation, getCareerRelocationCostMultiplier, getCareerRelocationReserve, investmentVentureTemplates, MAX_RELOCATIONS_PER_CAREER, resolveInvestmentVenture, shouldOfferCareerRelocation } from '../src/mmaCareerInvestments'
 import { getLuxuryExpenseAmount, getPassiveInvestmentAnnualReturn, getSpendingProfile } from '../src/mmaFinancialBalance'
 import { addUtcDivisionBelts, getMmaChampionshipSummary, reconcileMmaChampionshipStats } from '../src/mmaChampionships'
 import { getMmaCombatProfile, getMmaDomains, getMmaKoWeightModifier, getMmaPopularitySponsorFactor, getMmaProfileFightModifiers, getMmaPublicVisibility, getMmaStandardFinishChance, hasEliteMmaSpecialty, migrateMmaTraitScores } from '../src/mmaAttributes'
 import type { TraitScores } from '../src/gameData'
-import { getCareerIdentityModifiers, getPersonalityBadgeGameplayEffects, getPersonalityBadgeImpact, personalityBadgeDefinitions, type PersonalityScores } from '../src/fighterPersonality'
+import { getCareerIdentityModifiers, getPersonalityBadgeGameplayEffects, getPersonalityBadgeImpact, personalityBadgeDefinitions, resolvePersonalityBadgeState, type PersonalityScores } from '../src/fighterPersonality'
 import { getMmaBadgeDefinition, getMmaStyleBadge, getMmaStyleBadgeEffect } from '../src/mmaBadges'
+import { getMmaMediaEventQuestion } from '../src/mmaMediaEvents'
 import { applyMmaCountryTrainingBonus, getMmaCountrySpecialization, getMmaDestinationEffects, getMmaTeamFocusTrainingGains } from '../src/mmaCountryTraining'
 import { applyMmaCoachTrainingBonus, canOfferMmaCoachTier, getMmaCoachBonuses, shouldStarCoachLeave } from '../src/mmaCoaches'
 import { BOXING_GALA_LEGACY_THRESHOLD, getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, getMmaLegacyAttributePoints, isPerfectLegacyRecord, PERFECT_LEGACY_MAX_LOSSES, PERFECT_LEGACY_MIN_WIN_RATE } from '../src/mmaEndgame'
@@ -62,19 +63,14 @@ assert(getRankedWinPointGain('utc', false, 5, null) === 20, 'Battre le #5 UTC en
 assert(getRankedWinPointGain('utc', false, 7, 10) === 7, 'Battre un mieux classé UTC doit accélérer le grind sans offrir la ceinture.')
 assert(getRankedWinPointGain('gfl', true, 4, 9) === 6, 'Une finition contre un mieux classé GFL doit être fortement récompensée.')
 assert(getPromotionEntryOpponentRank('utc', 12, false) === 15, 'Un profil GFL moins établi doit affronter le bas du Top 15 UTC.')
-assert(!isGflTitleShotEligible(2, ['W', 'W', 'W'], .8, 85, 100, 0), 'Le #2 GFL ne doit pas recevoir automatiquement un combat de ceinture.')
-assert(!isGflTitleShotEligible(1, ['W', 'W', 'W'], .78, 84, 100, 0), 'Trois victoires ne suffisent plus pour obtenir la ceinture GFL.')
-assert(!isGflTitleShotEligible(1, ['W', 'W', 'W', 'W'], .74, 84, 100, 0), 'Une série GFL ne suffit pas si le palmarès reste sous le standard de l’élite.')
-assert(isGflTitleShotEligible(2, ['W', 'W', 'W', 'W'], .8, 86, 100, 0), 'Le #2 GFL confirmé sur quatre victoires et un niveau élite doit affronter le champion #1.')
-assert(!isGflTitleShotEligible(2, ['W', 'W', 'W', 'W'], .74, 86, 100, 0), 'Un palmarès professionnel inférieur à 75 % doit encore bloquer la ceinture GFL.')
-assert(isGflTitleShotEligible(2, ['W', 'W', 'W', 'W'], .8, 79, 100, 0, true), 'Une spécialité élite doit compenser une note générale plus basse en GFL.')
-assert(!isUtcTitleShotEligible(1, ['L', 'W'], .85, 90, 100, 0), 'Une série UTC imparfaite ne doit pas ouvrir la ceinture.')
-assert(!isUtcTitleShotEligible(1, ['W', 'W'], .8, 88, 100, 0), 'Deux victoires UTC ne doivent plus suffire pour un title shot hors statut Pépite prometteuse.')
-assert(isUtcTitleShotEligible(2, ['L', 'W', 'W'], .8, 88, 100, 0), 'Deux victoires sur les trois derniers combats doivent ouvrir le title shot au #2 UTC confirmé.')
-assert(isUtcTitleShotEligible(2, ['W', 'W', 'W'], .8, 88, 100, 0), 'Le #2 UTC confirmé sur trois victoires doit affronter le champion #1.')
-assert(!isUtcTitleShotEligible(2, ['W', 'W', 'W'], .71, 88, 100, 0), 'Un palmarès professionnel inférieur à 72 % doit encore bloquer la ceinture UTC.')
-assert(!isUtcTitleShotEligible(2, ['W', 'W', 'W'], .8, 82, 100, 0, false, true), 'Une spécialité élite ne doit pas compenser plus de deux points de niveau général pour le title shot UTC.')
-assert(isUtcTitleShotEligible(2, ['W', 'W', 'W'], .8, 83, 100, 0, false, true), 'Une spécialité élite doit ouvrir le title shot UTC avec un niveau général 83 malgré ses faiblesses secondaires.')
+assert(earnsTitleShotAfterContenderWin(1, 3, true, false, 100, 0), 'Le meilleur prétendant qui bat le #3 doit obtenir le prochain title shot.')
+assert(earnsTitleShotAfterContenderWin(2, 3, true, false, 100, 0), 'Un combattant qui atteint la place affichée #2 en battant le #3 doit obtenir le title shot.')
+assert(earnsTitleShotAfterContenderWin(1, 2, true, false, 100, 0), 'Une victoire sur le #2 qui place le joueur comme meilleur prétendant doit être une éliminatoire.')
+assert(!earnsTitleShotAfterContenderWin(3, 2, true, false, 100, 0), 'Une victoire Top 3 qui ne place pas encore le joueur #2 ne doit pas sauter une étape.')
+assert(!earnsTitleShotAfterContenderWin(1, 4, true, false, 100, 0), 'Battre le #4 ne doit pas être traité comme l’éliminatoire Top 3 garantie.')
+assert(!earnsTitleShotAfterContenderWin(1, 3, false, false, 100, 0), 'Une défaite contre le #3 ne doit jamais ouvrir le title shot.')
+assert(!earnsTitleShotAfterContenderWin(1, 3, true, true, 100, 0), 'Une opposition volontairement facilitée ne doit pas ouvrir le title shot.')
+assert(!earnsTitleShotAfterContenderWin(1, 3, true, false, 100, 112), 'Le délai de reconstruction après un title shot perdu doit rester prioritaire.')
 assert(getMajorLeagueBasePurse('gfl', null) > getMajorLeagueBasePurse('utc', null), 'La GFL non classée doit payer davantage que l’UTC non classée.')
 assert(getMajorLeagueBasePurse('gfl', 15) > getMajorLeagueBasePurse('utc', 15), 'Le bas du Top 15 GFL doit payer davantage que le bas du Top 15 UTC.')
 assert(getMajorLeagueBasePurse('utc', 10) > getMajorLeagueBasePurse('gfl', 10), 'Le Top 10 UTC doit payer davantage que le Top 10 GFL.')
@@ -215,6 +211,28 @@ assert(getPersonalityBadgeGameplayEffects(['Glace dans les veines']).losingStrea
 assert(getPersonalityBadgeGameplayEffects(['Caméléon']).tacticalChoiceBonus === 1.5, 'Caméléon doit renforcer directement la lecture du match-up.')
 assert(badBoyIdentity.mediaGrowth > neutralIdentity.mediaGrowth && badBoyIdentity.commercialGrowth < neutralIdentity.commercialGrowth, 'Bad Boy doit appliquer les effets commerciaux et médiatiques annoncés par son registre.')
 assert(getPersonalityBadgeImpact('Bad Boy').includes('+16 %') && getPersonalityBadgeImpact('Bad Boy').includes('−4 %'), 'Le texte du badge Bad Boy doit refléter ses multiplicateurs réels.')
+const firstBadgeUnlock = resolvePersonalityBadgeState([], [], ['Showman'], 'Showman')
+assert(firstBadgeUnlock.activeBadges.length === 1 && firstBadgeUnlock.newlyUnlockedBadges.join('|') === 'Showman', 'Un badge forcé inédit doit être débloqué une seule fois.')
+const repeatedBadgeUnlock = resolvePersonalityBadgeState(firstBadgeUnlock.activeBadges, firstBadgeUnlock.unlockedHistory, ['Showman'], 'Showman')
+assert(repeatedBadgeUnlock.activeBadges.filter((badge) => badge === 'Showman').length === 1 && repeatedBadgeUnlock.newlyUnlockedBadges.length === 0, 'Un badge déjà débloqué ne doit ni être dupliqué ni être annoncé une seconde fois.')
+const returningBadge = resolvePersonalityBadgeState(['Conquérant', 'Bad Boy'], ['Conquérant', 'Bad Boy', 'Showman'], ['Showman', 'Conquérant'])
+assert(returningBadge.activeBadges.includes('Showman') && returningBadge.newlyUnlockedBadges.length === 0, 'Le retour d’un badge déjà présent dans l’historique ne doit pas être traité comme un nouveau déblocage.')
+const migratedDuplicateBadges = resolvePersonalityBadgeState(['Bad Boy', 'Bad Boy'], [], ['Bad Boy'])
+assert(migratedDuplicateBadges.activeBadges.length === 1 && migratedDuplicateBadges.unlockedHistory.length === 1, 'Les doublons historiques doivent être dédupliqués.')
+const mediaEventHistory: string[] = []
+const mediaEventTitles = new Set<string>()
+const mediaEventFormats = new Set<string>()
+for (let decisionIndex = 0; decisionIndex < 12; decisionIndex += 1) {
+  const mediaEvent = getMmaMediaEventQuestion({ decisionIndex, stageIndex: 5, notoriety: 62, eventHistory: mediaEventHistory })
+  const previousEvent = mediaEventHistory.at(-1)
+  assert(!previousEvent || previousEvent.split('-').slice(0, -1).join('-') !== mediaEvent.eventId.split('-').slice(0, -1).join('-'), 'Deux événements médiatiques consécutifs ne doivent pas appartenir à la même famille.')
+  assert(mediaEvent.choices.length === 3 && new Set(mediaEvent.choices.map((choice) => choice.id)).size === 3, 'Chaque événement médiatique doit proposer trois décisions propres au format.')
+  mediaEventHistory.push(mediaEvent.eventId)
+  mediaEventTitles.add(mediaEvent.title)
+  mediaEventFormats.add(mediaEvent.mediaFormat)
+}
+assert(mediaEventTitles.size >= 6, 'La rotation médiatique doit exposer au moins six scénarios distincts sur douze apparitions.')
+assert(['television', 'press-conference', 'youtube', 'amateur-buzz', 'amateur-bad-buzz', 'documentary'].every((format) => mediaEventFormats.has(format)), 'La rotation doit couvrir télévision, presse, YouTube, buzz amateur, bad buzz et documentaire.')
 assert(getMmaStyleBadge('striking-school').gameplayStatus === 'active' && getMmaBadgeDefinition('Sniper imprévisible').gameplayStatus === 'active', 'Un badge de style doit être identifié comme un avantage de combat actif.')
 assert(getMmaStyleBadgeEffect('striking-school').chaosPlans.includes('striking') && !getMmaStyleBadgeEffect('striking-school').chaosPlans.includes('ground'), 'Le badge Sniper doit renforcer uniquement les improvisations debout et en contre.')
 assert(getMmaStyleBadgeEffect('ground-school').finishChanceBonus > getMmaStyleBadgeEffect('mma-school').finishChanceBonus, 'Le Chasseur doit posséder le meilleur bonus de finition spécialisée au sol.')

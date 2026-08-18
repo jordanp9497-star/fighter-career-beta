@@ -6,7 +6,7 @@ import { getMmaCombatProfile, getMmaDomains, getMmaOverall, hasEliteMmaSpecialty
 import { getMmaStyleBadge, MMA_STYLE_BADGE_UNLOCK_PROGRESS } from '../src/mmaBadges'
 import { applyMmaCoachTrainingBonus } from '../src/mmaCoaches'
 import { applyMmaCountryTrainingBonus, getMmaTeamFocusTrainingGains, type MmaTeamFocus } from '../src/mmaCountryTraining'
-import { canOfferBmfChampionship, evaluateUtcRecruitment, isUtcTitleShotEligible, UTC_DISMISSAL_LOSS_STREAK, shouldDismissFromUtc } from '../src/mmaBalance'
+import { canOfferBmfChampionship, earnsTitleShotAfterContenderWin, evaluateUtcRecruitment, UTC_DISMISSAL_LOSS_STREAK, shouldDismissFromUtc } from '../src/mmaBalance'
 import { canAffordCareerRelocation, getCareerRelocationCostMultiplier, getCareerRelocationReserve } from '../src/mmaCareerInvestments'
 import { BOXING_GALA_LEGACY_THRESHOLD, getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, isPerfectLegacyRecord } from '../src/mmaEndgame'
 import { getWeightClasses } from '../src/physicalData'
@@ -330,15 +330,13 @@ function simulateCareer(index: number): FinalCard {
         belts.push('Ceinture mondiale GFL')
       }
       const promisingProspect = amateurWins >= 8 && amateurLosses === 0 && amateurFinishes >= 4
-      const utcTitleEligible = isUtcTitleShotEligible(
+      const utcTitleEligible = earnsTitleShotAfterContenderWin(
         utcWins >= (promisingProspect ? 2 : 3) ? 2 : null,
-        utcResults,
-        proWins / Math.max(1, proWins + proLosses),
-        overall,
+        3,
+        win,
+        false,
         year * 12,
         0,
-        promisingProspect,
-        hasEliteMmaSpecialty(style.id, traits, 'utc'),
       )
       if (stageAtStart === 7 && !utcChampion && win) {
         utcChampion = true
