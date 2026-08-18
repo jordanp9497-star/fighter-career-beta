@@ -5144,7 +5144,11 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         investments: finances.investments,
         teamTrust,
         controversy,
-        badges: [...new Set([...(progress.badges ?? []), ...(progress.personalityBadges ?? [])])],
+        badges: [...new Set([
+          ...(progress.badges ?? []),
+          ...(progress.personalityBadgeHistory ?? []),
+          ...(progress.personalityBadges ?? []),
+        ])],
         followers: progress.followers ?? getFollowerCount(progress.traits.notoriety),
         injuryName: progress.activeInjury?.name ?? null,
       },
@@ -8663,7 +8667,11 @@ function DecisionRevealScreen({ reveal, progress, onContinue }: { reveal: Decisi
   const investmentDelta = Math.round(nextFinances.investments - reveal.before.investments)
   if (reveal.questionCategory === 'Finance' && investmentDelta) outcomes.push({ label: 'Patrimoine investi', value: `${investmentDelta > 0 ? '+' : '-'}${formatMoney(Math.abs(investmentDelta))}`, direction: investmentDelta > 0 ? 'positive' : 'negative' })
 
-  const nextBadges = [...new Set([...(progress.badges ?? []), ...(progress.personalityBadges ?? [])])]
+  const nextBadges = [...new Set([
+    ...(progress.badges ?? []),
+    ...(progress.personalityBadgeHistory ?? []),
+    ...(progress.personalityBadges ?? []),
+  ])]
   nextBadges.filter((badge) => !reveal.before.badges.includes(badge)).forEach((badge) => outcomes.push({ label: 'Badge débloqué', value: badge, direction: 'positive' }))
   if (progress.activeInjury?.name && progress.activeInjury.name !== reveal.before.injuryName) outcomes.push({ label: 'Blessure', value: progress.activeInjury.name, direction: 'negative' })
 

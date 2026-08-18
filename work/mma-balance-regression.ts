@@ -216,7 +216,9 @@ assert(firstBadgeUnlock.activeBadges.length === 1 && firstBadgeUnlock.newlyUnloc
 const repeatedBadgeUnlock = resolvePersonalityBadgeState(firstBadgeUnlock.activeBadges, firstBadgeUnlock.unlockedHistory, ['Showman'], 'Showman')
 assert(repeatedBadgeUnlock.activeBadges.filter((badge) => badge === 'Showman').length === 1 && repeatedBadgeUnlock.newlyUnlockedBadges.length === 0, 'Un badge déjà débloqué ne doit ni être dupliqué ni être annoncé une seconde fois.')
 const returningBadge = resolvePersonalityBadgeState(['Conquérant', 'Bad Boy'], ['Conquérant', 'Bad Boy', 'Showman'], ['Showman', 'Conquérant'])
-assert(returningBadge.activeBadges.includes('Showman') && returningBadge.newlyUnlockedBadges.length === 0, 'Le retour d’un badge déjà présent dans l’historique ne doit pas être traité comme un nouveau déblocage.')
+assert(returningBadge.activeBadges.join('|') === 'Conquérant|Bad Boy' && returningBadge.newlyUnlockedBadges.length === 0, 'Un badge historique redevenu éligible ne doit ni remplacer un badge actif ni être annoncé comme nouveau.')
+const stableBadgesAfterAnotherDecision = resolvePersonalityBadgeState(returningBadge.activeBadges, returningBadge.unlockedHistory, ['Bad Boy', 'Showman', 'Conquérant'])
+assert(stableBadgesAfterAnotherDecision.activeBadges.join('|') === 'Conquérant|Bad Boy' && stableBadgesAfterAnotherDecision.newlyUnlockedBadges.length === 0, 'Les badges actifs ne doivent pas tourner entre plusieurs décisions lorsque rien de nouveau n’est débloqué.')
 const migratedDuplicateBadges = resolvePersonalityBadgeState(['Bad Boy', 'Bad Boy'], [], ['Bad Boy'])
 assert(migratedDuplicateBadges.activeBadges.length === 1 && migratedDuplicateBadges.unlockedHistory.length === 1, 'Les doublons historiques doivent être dédupliqués.')
 const mediaEventHistory: string[] = []

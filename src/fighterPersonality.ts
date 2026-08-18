@@ -35,14 +35,14 @@ export function resolvePersonalityBadgeState(
   const active = [...new Set(activeBadges)].slice(0, MAX_ACTIVE_PERSONALITY_BADGES)
   const history = [...new Set([...unlockedHistory, ...active])]
   const eligible = [...new Set(eligibleBadges)]
-  const newlyEligible = eligible.filter((badge) => !active.includes(badge))
+  const newlyEligible = eligible.filter((badge) => !history.includes(badge))
   const badgePool = [...new Set([
-    ...(newlyEligible.length > 0 ? newlyEligible : active),
+    ...newlyEligible,
     ...active,
     ...eligible,
   ])]
 
-  if (forcedBadge) {
+  if (forcedBadge && !history.includes(forcedBadge)) {
     const replaceIndex = badgePool.indexOf(forcedBadge)
     if (replaceIndex >= 0) badgePool.splice(replaceIndex, 1)
     badgePool.unshift(forcedBadge)
