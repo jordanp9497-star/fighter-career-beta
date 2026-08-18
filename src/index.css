@@ -54,6 +54,24 @@
 .mma-top-stats .mma-top-stat-momentum b { color: #93e4ff; text-shadow: 0 0 14px rgba(74, 197, 238, .35); }
 .mma-menu-button { padding: .62rem .9rem; border: 1px solid var(--line); border-radius: 8px; color: #c6c9cf; background: rgba(27, 29, 34, .82); cursor: pointer; transition: 160ms ease; }
 .mma-menu-button:hover { border-color: rgba(255, 255, 255, .18); background: #24272d; }
+.mma-menu-button.mma-retirement-button { border-color: rgba(196, 82, 86, .24); color: #c98c8f; background: rgba(91, 28, 33, .14); transition: transform 140ms cubic-bezier(.23, 1, .32, 1), border-color 140ms ease, color 140ms ease, background-color 140ms ease; }
+.mma-menu-button.mma-retirement-button:active { transform: scale(.97); }
+
+.mma-retirement-backdrop { position: fixed; z-index: 1300; inset: 0; display: grid; place-items: center; padding: 1rem; background: rgba(4, 5, 7, .86); backdrop-filter: blur(12px); opacity: 1; transition: opacity 160ms cubic-bezier(.23, 1, .32, 1); }
+.mma-retirement-confirmation { width: min(560px, 100%); display: grid; justify-items: center; padding: clamp(1.5rem, 5vw, 2.7rem); border: 1px solid rgba(199, 84, 89, .4); border-top: 3px solid #c75459; border-radius: 14px; color: #f2f3f5; background: radial-gradient(circle at 50% 0%, rgba(186, 52, 59, .16), transparent 50%), #111318; box-shadow: 0 32px 100px rgba(0, 0, 0, .68); text-align: center; opacity: 1; transform: scale(1); transition: opacity 220ms cubic-bezier(.23, 1, .32, 1), transform 220ms cubic-bezier(.23, 1, .32, 1); }
+@starting-style {
+  .mma-retirement-backdrop { opacity: 0; }
+  .mma-retirement-confirmation { opacity: 0; transform: scale(.97); }
+}
+.mma-retirement-confirmation > span { color: #d7797d; font-size: .57rem; font-weight: 900; letter-spacing: .17em; }
+.mma-retirement-confirmation h2 { margin: .72rem 0 .58rem; font-size: clamp(1.75rem, 5vw, 2.5rem); line-height: 1.05; letter-spacing: -.035em; }
+.mma-retirement-confirmation p { max-width: 450px; margin: 0; color: #c2c5cb; font-size: .82rem; line-height: 1.65; }
+.mma-retirement-confirmation > small { max-width: 420px; margin-top: .85rem; color: #858a93; font-size: .6rem; font-weight: 750; line-height: 1.5; }
+.mma-retirement-confirmation > div { width: 100%; display: grid; grid-template-columns: 1fr 1.25fr; gap: .65rem; margin-top: 1.55rem; }
+.mma-retirement-confirmation button { min-height: 48px; padding: .75rem 1rem; border-radius: 5px; font-size: .66rem; font-weight: 900; cursor: pointer; transition: transform 140ms cubic-bezier(.23, 1, .32, 1), filter 140ms ease; }
+.mma-retirement-confirmation button:active { transform: scale(.98); }
+.mma-retirement-confirmation button.secondary { border: 1px solid rgba(255, 255, 255, .16); color: #d0d2d7; background: transparent; }
+.mma-retirement-confirmation button.confirm { border: 1px solid #c75459; color: white; background: linear-gradient(120deg, #b63c42, #74191f); }
 
 .mma-dashboard {
   width: min(1320px, 100%);
@@ -427,6 +445,9 @@
 .mma-forced-retirement { padding: .85rem 1rem; border: 1px solid rgba(217, 102, 102, .48); border-radius: 8px; color: #f1b0b0; background: rgba(112, 28, 34, .22); text-align: center; }
 .mma-forced-retirement strong { font-size: .68rem; letter-spacing: .13em; }
 .mma-forced-retirement p { margin: .35rem 0 0; color: #c7b4b6; font-size: .7rem; line-height: 1.5; }
+.mma-voluntary-retirement { padding: .85rem 1rem; border: 1px solid rgba(213, 178, 92, .38); border-radius: 8px; color: #e7c878; background: rgba(100, 75, 24, .18); text-align: center; }
+.mma-voluntary-retirement strong { font-size: .68rem; letter-spacing: .13em; }
+.mma-voluntary-retirement p { margin: .35rem 0 0; color: #bbb3a0; font-size: .7rem; line-height: 1.5; }
 .mma-legacy-hero { display: grid; grid-template-columns: 155px 1fr; align-items: center; gap: 1.4rem; padding: 1.3rem; border: 1px solid #745d2d; border-radius: 9px; background: linear-gradient(125deg, rgba(111, 82, 24, .28), rgba(16, 18, 22, .95)); }
 .mma-legacy-score { width: 135px; height: 135px; display: grid; place-content: center; border: 4px solid #e0b64e; border-radius: 50%; text-align: center; box-shadow: 0 0 50px rgba(224, 182, 78, .16); }
 .mma-legacy-score strong { color: #f0cb67; font-size: 3.3rem; line-height: .9; }
@@ -588,6 +609,7 @@ article.loss .mma-fight-result-mark { background: #922d35; }
   .mma-opponent-meta > span { padding: .3rem 0 0; border-top: 1px solid #39363a; border-left: 0; }
   .mma-topbar { gap: .7rem; padding: .7rem; }
   .mma-menu-button { padding: .5rem .65rem; }
+  .mma-retirement-confirmation > div { grid-template-columns: 1fr; }
   .mma-dashboard { padding: .55rem; }
   .mma-sidebar, .mma-journal { display: flex; }
   .mma-panel-heading { flex-direction: column; }
@@ -5388,6 +5410,8 @@ button:focus-visible {
   .mma-last-round,
   .language-confirmation-backdrop,
   .language-confirmation,
+  .mma-retirement-backdrop,
+  .mma-retirement-confirmation,
   .mma-side-drawer[open] > .mma-side-drawer-content,
   .mma-side-drawer[open] > .mma-journal-entries,
   .mma-side-drawer[open] > .mma-ranking-card {

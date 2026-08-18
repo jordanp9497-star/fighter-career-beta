@@ -441,6 +441,7 @@ interface CareerProgress {
   investmentOutcomes?: InvestmentOutcome[]
   regionalRebuildFailures?: number
   forcedRetirementReason?: string | null
+  voluntaryRetirement?: boolean
   coachTier?: number
   coachName?: string
   teamName?: string
@@ -1114,6 +1115,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
         investmentOutcomes: parsed.investmentOutcomes ?? [],
         regionalRebuildFailures: parsed.regionalRebuildFailures ?? 0,
         forcedRetirementReason: parsed.forcedRetirementReason ?? null,
+        voluntaryRetirement: parsed.voluntaryRetirement ?? false,
         coachTier: parsed.coachTier ?? 0,
         coachName: parsed.coachName ?? 'Coach du club formateur',
         teamName: parsed.teamName ?? 'Équipe du club formateur',
@@ -1205,6 +1207,7 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
     investmentOutcomes: [],
     regionalRebuildFailures: 0,
     forcedRetirementReason: null,
+    voluntaryRetirement: false,
     coachTier: 0,
     coachName: 'Coach du club formateur',
     teamName: 'Équipe du club formateur',
@@ -4374,8 +4377,23 @@ function scoreColor(value: number) {
 export default function MmaCareerGame({ identity, style, physical, background, initialTraits, initialPersonality, onReturnToMenu, onArchiveCareer, progressSaveKey = defaultProgressSaveKey, onProgressSaved }: Props) {
   const [progress, setProgress] = useState<CareerProgress>(() => loadProgress(initialTraits, initialPersonality, progressSaveKey, background.country.id))
   const [showCareerFile, setShowCareerFile] = useState(false)
+  const [showRetirementConfirmation, setShowRetirementConfirmation] = useState(false)
   const [decisionReveal, setDecisionReveal] = useState<DecisionReveal | null>(null)
   const travelPlan = getTravelPlan(background.country.id)
+
+  useEffect(() => {
+    if (!showRetirementConfirmation) return
+    const previousOverflow = document.body.style.overflow
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowRetirementConfirmation(false)
+    }
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [showRetirementConfirmation])
   const waitingForTravel = Boolean(travelPlan && !progress.hostCountryId)
   const activeCountryId = progress.hostCountryId ?? background.country.id
   const leagueRoute = getMmaLeagueRoute(activeCountryId)
@@ -4612,7 +4630,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
   useEffect(() => {
     if (progress.phase !== 'retired') return
     const stats = progress.careerStats ?? { peakStageIndex: progress.stageIndex, bestPrivateRank: null, belts: [], titleDefenses: 0, sponsorshipIncome: 0, biggestPurse: 0 }
-    const completedAge = progress.forcedRetirementReason ? getCareerAge(identity.age, progress.week) : retirementAge
+    const completedAge = progress.forcedRetirementReason || progress.voluntaryRetirement ? getCareerAge(identity.age, progress.week) : retirementAge
     const legacy = getLegacyResult(progress, completedAge)
     const liveFinances = progress.finances ?? { cash: 0, careerEarnings: 0, careerExpenses: 0, investments: 0 }
     saveLegendLeaderboardEntry({
@@ -4635,7 +4653,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
   }, [background.country.title, careerStages, identity.age, identity.firstName, identity.lastName, progress, retirementAge])
 
   useEffect(() => {
-    if (progress.phase !== 'retired' || !isBoxingCrossoverEligible(progress, retirementAge)) return
+    if (progress.phase !== 'retired' || progress.voluntaryRetirement || !isBoxingCrossoverEligible(progress, retirementAge)) return
     setProgress((current) => {
       if (current.phase !== 'retired' || !isBoxingCrossoverEligible(current, retirementAge)) return current
       const boxingCrossover = createBoxingCrossover(physical.weightClass.id, current.traits)
@@ -4649,7 +4667,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         ].slice(0, 6),
       }
     })
-  }, [physical.weightClass.id, progress.phase, retirementAge])
+  }, [physical.weightClass.id, progress.phase, progress.voluntaryRetirement, retirementAge])
 
   useEffect(() => {
     const contract = progress.activeContract
@@ -7755,8 +7773,49 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     })
   }
 
+  function retireVoluntarily() {
+    setShowRetirementConfirmation(false)
+    setShowCareerFile(false)
+    setDecisionReveal(null)
+    setProgress((current) => {
+      if (current.phase === 'retired') return current
+      return {
+        ...current,
+        phase: 'retired',
+        voluntaryRetirement: true,
+        forcedRetirementReason: null,
+        activeFight: null,
+        lastResult: null,
+        scheduledOpponent: null,
+        scheduledOpponentRating: null,
+        scheduledFightType: null,
+        pendingRematchOpponent: null,
+        pendingContractOffer: null,
+        pendingContractExit: null,
+        contractMarket: null,
+        journal: [`RETRAITE VOLONTAIRE · À ${getCareerAge(identity.age, current.week)} ans, le combattant décide de mettre fin à sa carrière et de préserver son héritage.`, ...current.journal].slice(0, 6),
+      }
+    })
+  }
+
+  const retirementActionAvailable = ['training', 'fight', 'result', 'nightclub-fight', 'nightclub-result'].includes(progress.phase)
+
   return (
     <main className={`mma-career mma-tier-${stage.tier} mma-phase-${progress.phase} mma-prestige-${currentLeaguePrestige}`} style={{ '--gym-scene': `url(${gymMma})` } as CSSProperties}>
+      {showRetirementConfirmation ? (
+        <div className="mma-retirement-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowRetirementConfirmation(false) }}>
+          <section className="mma-retirement-confirmation" role="dialog" aria-modal="true" aria-labelledby="mma-retirement-title">
+            <span>DÉCISION DE CARRIÈRE · {age} ANS</span>
+            <h2 id="mma-retirement-title">Mettre fin à sa carrière ?</h2>
+            <p>{formatFighterName(identity.firstName, identity.lastName, progress.fighterNickname)} quittera immédiatement la compétition. Son palmarès, ses titres, sa fortune et sa note d’héritage seront figés à leur niveau actuel.</p>
+            <small>Cette décision ouvre la carte finale. Vous pourrez ensuite archiver définitivement la carrière depuis cet écran.</small>
+            <div>
+              <button type="button" className="secondary" autoFocus onClick={() => setShowRetirementConfirmation(false)}>Continuer la carrière</button>
+              <button type="button" className="confirm" onClick={retireVoluntarily}>Confirmer la retraite</button>
+            </div>
+          </section>
+        </div>
+      ) : null}
       <header className="mma-topbar">
         <div className="mma-fighter-id">
           <CountryFlag countryId={background.country.id} countryName={background.country.title} className="mma-flag" />
@@ -7778,6 +7837,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         </div>
         <div className="mma-top-actions">
           {progress.phase === 'training' ? <button type="button" className="mma-menu-button" aria-expanded={showCareerFile} onClick={() => setShowCareerFile(true)}>Dossier</button> : null}
+          {retirementActionAvailable ? <button type="button" className="mma-menu-button mma-retirement-button" aria-haspopup="dialog" onClick={() => setShowRetirementConfirmation(true)}>Mettre fin à sa carrière</button> : null}
           <button type="button" className="mma-menu-button" onClick={onReturnToMenu}>Menu</button>
         </div>
       </header>
@@ -8633,7 +8693,7 @@ function DecisionRevealScreen({ reveal, progress, onContinue }: { reveal: Decisi
 
 function CareerLegacySummary({ identity, background, progress, retirementAge, peakLeague, onArchive, onReturn }: { identity: FighterIdentity; background: Background; progress: CareerProgress; retirementAge: number; peakLeague: string; onArchive?: (details: CareerArchiveDetails) => void | Promise<void>; onReturn: () => void }) {
   const [shareStatus, setShareStatus] = useState('')
-  const effectiveRetirementAge = progress.forcedRetirementReason ? getCareerAge(identity.age, progress.week) : retirementAge
+  const effectiveRetirementAge = progress.forcedRetirementReason || progress.voluntaryRetirement ? getCareerAge(identity.age, progress.week) : retirementAge
   const legacy = getLegacyResult(progress, effectiveRetirementAge)
   const stats = progress.careerStats ?? { peakStageIndex: progress.stageIndex, bestPrivateRank: null, belts: [], titleDefenses: 0, sponsorshipIncome: 0, biggestPurse: 0 }
   const championshipSummary = getMmaChampionshipSummary(stats)
@@ -8687,6 +8747,7 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
   return (
     <section className="mma-legacy-summary" id="fighter-legacy-card">
       {progress.forcedRetirementReason ? <div className="mma-forced-retirement"><strong>FIN SPORTIVE ANTICIPÉE · {effectiveRetirementAge} ANS</strong><p>{progress.forcedRetirementReason}</p></div> : null}
+      {progress.voluntaryRetirement ? <div className="mma-voluntary-retirement"><strong>RETRAITE VOLONTAIRE · {effectiveRetirementAge} ANS</strong><p>Le combattant a choisi lui-même le moment de quitter la compétition et de figer son héritage.</p></div> : null}
       <span className="mma-kicker">FIN DE CARRIÈRE · {effectiveRetirementAge} ANS</span>
       <div className="mma-legacy-hero">
         <div className="mma-legacy-score"><strong>{legacy.score}</strong><small>/ 100</small></div>
@@ -8770,8 +8831,10 @@ function CareerLegacySummary({ identity, background, progress, retirementAge, pe
         <p>{progress.boxingCrossover.status === 'won'
           ? `LÉGENDE VIVANTE · Victoire en douze rounds contre ${progress.boxingCrossover.opponent}, champion ${progress.boxingCrossover.division} · ${formatUsd(progress.boxingCrossover.purseUsd)}.`
           : progress.boxingCrossover.status === 'lost'
-            ? `Défi mondial disputé sur douze rounds contre ${progress.boxingCrossover.opponent} · cashprize garanti de ${formatUsd(progress.boxingCrossover.purseUsd)}.`
-            : 'Offre de crossover WBC refusée pour terminer la carrière au sommet du MMA.'}</p>
+             ? `Défi mondial disputé sur douze rounds contre ${progress.boxingCrossover.opponent} · cashprize garanti de ${formatUsd(progress.boxingCrossover.purseUsd)}.`
+            : progress.boxingCrossover.status === 'declined'
+              ? 'Offre de crossover WBC refusée pour terminer la carrière au sommet du MMA.'
+              : 'Défi de boxe interrompu par la décision de mettre fin à la carrière.'}</p>
       </div> : null}
       {progress.weightClassChallenge ? <div className={`mma-legacy-assets mma-legacy-weight weight-${progress.weightClassChallenge.status}`}>
         <span>QUÊTE DU DOUBLE TITRE UTC</span>
