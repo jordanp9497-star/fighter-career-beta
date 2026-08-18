@@ -1,4 +1,8 @@
-export const MAX_RELOCATION_QUESTIONS_PER_CAREER = 2
+export const MAX_RELOCATIONS_PER_CAREER = 2
+
+export function shouldOfferCareerRelocation(relocationCount = 0) {
+  return relocationCount < MAX_RELOCATIONS_PER_CAREER
+}
 
 export type InvestmentRisk = 'prudent' | 'modéré' | 'élevé' | 'spéculatif'
 

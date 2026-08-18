@@ -1,5 +1,13 @@
 export type RankedMmaLeague = 'private' | 'gfl' | 'utc'
 
+export const UTC_DISMISSAL_LOSS_STREAK = 7
+
+export function shouldDismissFromUtc(recentUtcResults: Array<'W' | 'L'>) {
+  const dismissalRun = recentUtcResults.slice(-UTC_DISMISSAL_LOSS_STREAK)
+  return dismissalRun.length === UTC_DISMISSAL_LOSS_STREAK
+    && dismissalRun.every((result) => result === 'L')
+}
+
 export function getRankFromPoints(rankingPoints = 0): number | null {
   if (rankingPoints < 4) return null
   return Math.max(1, 17 - Math.floor(rankingPoints / 2))

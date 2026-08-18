@@ -13,6 +13,7 @@
     "test:street-fights": "esbuild ./work/street-fight-regression.ts --bundle --platform=node --format=esm --loader:.webp=file --loader:.png=file --outfile=./work/street-fight-regression.mjs && node ./work/street-fight-regression.mjs",
     "test:early-career": "esbuild ./work/early-career-balance.ts --bundle --platform=node --format=esm --loader:.webp=file --loader:.png=file --outfile=./work/early-career-balance.mjs && node ./work/early-career-balance.mjs",
     "test:followers": "esbuild ./work/follower-regression.ts --bundle --platform=node --format=esm --outfile=./work/follower-regression.mjs && node ./work/follower-regression.mjs",
+    "report:mma-final-cards": "esbuild ./work/mma-final-career-cards.ts --bundle --platform=node --format=esm --outfile=./work/mma-final-career-cards.mjs && node ./work/mma-final-career-cards.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

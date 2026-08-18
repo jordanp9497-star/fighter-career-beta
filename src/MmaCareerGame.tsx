@@ -20,10 +20,10 @@ import utcVictory from './assets/scenes/utc-victory.png'
 import type { PhysicalProfile } from './physicalData'
 import { countries, type ChoiceItem, type Country, type FighterIdentity, type FightingStyle, type TraitKey, type TraitScores } from './gameData'
 import { getMmaLeagueRoute, getTravelPlan } from './mmaLeagueRoutes'
-import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getBmfNotorietyDelta, getEliteCareerAcceleration, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, type UtcRecruitmentDecision, type UtcRecruitmentRoute } from './mmaBalance'
+import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getBmfNotorietyDelta, getEliteCareerAcceleration, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentDecision, type UtcRecruitmentRoute } from './mmaBalance'
 import { addUtcDivisionBelts, getMmaBeltName, getMmaChampionshipSummary, isGenericUtcBelt, reconcileMmaChampionshipStats, type MmaChampionshipStats, type MmaTitleReign } from './mmaChampionships'
 import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown, shouldPrioritizeUtcAfterGflRenewal, type ContractLeagueCooldowns } from './mmaContractMarket'
-import { getInvestmentVentureTemplate, MAX_RELOCATION_QUESTIONS_PER_CAREER, resolveInvestmentVenture, type InvestmentOutcome, type InvestmentVenture, type InvestmentVentureTemplate } from './mmaCareerInvestments'
+import { getInvestmentVentureTemplate, MAX_RELOCATIONS_PER_CAREER, resolveInvestmentVenture, shouldOfferCareerRelocation, type InvestmentOutcome, type InvestmentVenture, type InvestmentVentureTemplate } from './mmaCareerInvestments'
 import { getLuxuryExpenseAmount, getPassiveInvestmentAnnualReturn, getSpendingProfile } from './mmaFinancialBalance'
 import { derivePersonalityBadges, evolvePersonality, getCareerIdentityModifiers, getPersonalityArchetype, getPersonalityBadgeGameplayEffects, getPersonalityBadgeImpact, getReactionFit, MAX_ACTIVE_PERSONALITY_BADGES, personalityLabels, type NarrativeReaction, type PersonalityKey, type PersonalityScores } from './fighterPersonality'
 import { formatFighterName, pickFighterNickname } from './fighterNicknames'
@@ -952,7 +952,7 @@ function migrateSavedActiveFight(progress: CareerProgress) {
   }
 }
 
-function loadProgress(initialTraits: TraitScores, initialPersonality: PersonalityScores, saveKey: string): CareerProgress {
+function loadProgress(initialTraits: TraitScores, initialPersonality: PersonalityScores, saveKey: string, originCountryId: string): CareerProgress {
   try {
     const saved = localStorage.getItem(saveKey)
     if (saved) {
@@ -1059,8 +1059,11 @@ function loadProgress(initialTraits: TraitScores, initialPersonality: Personalit
         lastMegaSponsorMonth: parsed.lastMegaSponsorMonth ?? -999,
         decisionCount: parsed.decisionCount ?? 0,
         countryEventSeen: parsed.countryEventSeen ?? false,
-        relocationOffersSeen: parsed.relocationOffersSeen ?? (parsed.eventHistory ?? []).filter((eventId) => eventId.startsWith('expatriation-') || eventId.startsWith('team-offer-') || eventId === 'utc-base-usa-offer').length,
-        relocationCount: parsed.relocationCount ?? (parsed.personalMilestones ?? []).filter((milestone) => milestone.startsWith('Expatriation') || milestone.startsWith('Nouvelle vie') || milestone.startsWith('Base UTC')).length,
+        relocationOffersSeen: parsed.relocationOffersSeen ?? (parsed.eventHistory ?? []).filter((eventId) => eventId.startsWith('expatriation-') || eventId.startsWith('team-offer-') || eventId.startsWith('utc-base-usa-offer')).length,
+        relocationCount: parsed.relocationCount ?? Math.max(
+          parsed.hostCountryId && parsed.hostCountryId !== originCountryId ? 1 : 0,
+          (parsed.personalMilestones ?? []).filter((milestone) => milestone.startsWith('Expatriation') || milestone.startsWith('Nouvelle vie') || milestone.startsWith('Base UTC')).length,
+        ),
         investmentVentures: parsed.investmentVentures ?? [],
         investmentOutcomes: parsed.investmentOutcomes ?? [],
         regionalRebuildFailures: parsed.regionalRebuildFailures ?? 0,
@@ -2189,6 +2192,7 @@ interface CareerNarrativeContext extends FinancialContext {
   upcomingOpponentArchetype: OpponentArchetype | null
   fightCampPreparation: FightCampPreparation
   relocationOffersSeen: number
+  relocationCount: number
   investmentVentures: InvestmentVenture[]
   firstTitleMonth: number | null
   utcTitleMonth: number | null
@@ -2434,19 +2438,19 @@ function hasRecentEventFamily(eventHistory: string[], family: string, eventWindo
 
 function getUtcCareerBaseQuestion(decisionIndex: number, context: CareerNarrativeContext): CampQuestion {
   const financial = getFinancialBenchmarks(6, context)
-  const usaOfferAlreadySeen = context.eventHistory.some((eventId) => eventId.startsWith('utc-base-usa-offer'))
 
-  if (context.currentCountryId !== 'usa' && !usaOfferAlreadySeen && context.relocationOffersSeen < MAX_RELOCATION_QUESTIONS_PER_CAREER) {
+  if (context.currentCountryId !== 'usa' && shouldOfferCareerRelocation(context.relocationCount)) {
+    const remainingRelocations = MAX_RELOCATIONS_PER_CAREER - context.relocationCount
     const relocationCost = roundFinancialAmount(Math.max(financial.premiumCost, Math.min(context.cash * .18, context.currentPurse * .65)))
     return {
-      eventId: 'utc-base-usa-offer',
+      eventId: `utc-base-usa-offer-${Math.floor(decisionIndex / 8)}`,
       category: 'Événement spécial',
       title: 'Une structure américaine propose de devenir votre base UTC',
-      prompt: 'À ce niveau, multiplier les déménagements n’apporte plus rien. La seule relocalisation encore structurante consiste à rejoindre durablement le marché américain, au plus près de la ligue, des médias et du Performance Center.',
+      prompt: `Une expatriation reste disponible dans votre parcours (${remainingRelocations} changement${remainingRelocations > 1 ? 's' : ''} de pays possible${remainingRelocations > 1 ? 's' : ''}). Rejoindre durablement le marché américain rapproche le camp de la ligue, des médias et du Performance Center.`,
       choices: [
-        { id: `utc-base-miami-${decisionIndex}`, title: 'Installer définitivement le camp à Miami', detail: `Rejoindre Apex Forge MMA pour ${formatMoney(relocationCost)}. Ce sera la dernière relocalisation proposée pendant la carrière UTC.`, effects: { fightIq: 2, notoriety: 3, confidence: 1 }, fatigue: 9, readiness: 8, money: -relocationCost, teamName: 'Apex Forge MMA', teamFocus: 'complete', relocateCountryId: 'usa', relocateCity: 'Miami', personalMilestone: 'Base UTC installée à Miami', reaction: 'ambition' },
+        { id: `utc-base-miami-${decisionIndex}`, title: 'Installer définitivement le camp à Miami', detail: `Rejoindre Apex Forge MMA pour ${formatMoney(relocationCost)}. Seuls les changements de pays réellement acceptés comptent dans la limite de carrière.`, effects: { fightIq: 2, notoriety: 3, confidence: 1 }, fatigue: 9, readiness: 8, money: -relocationCost, teamName: 'Apex Forge MMA', teamFocus: 'complete', relocateCountryId: 'usa', relocateCity: 'Miami', personalMilestone: 'Base UTC installée à Miami', reaction: 'ambition' },
         { id: `utc-base-camp-${decisionIndex}`, title: 'Faire seulement un camp aux États-Unis', detail: `Dépenser ${formatMoney(Math.round(relocationCost * .45))} pour profiter du réseau américain sans abandonner la base actuelle.`, effects: { fightIq: 2, notoriety: 1 }, fatigue: 7, readiness: 10, money: -Math.round(relocationCost * .45), reaction: 'professionalism' },
-        { id: `utc-base-stay-${decisionIndex}`, title: `Conserver ${context.teamName} comme base`, detail: 'Refuser le déménagement et faire venir ponctuellement les spécialistes nécessaires. Aucune autre relocalisation internationale ne sera proposée au niveau UTC.', effects: { composure: 2, discipline: 1 }, fatigue: -2, readiness: 9, reaction: 'loyalty' },
+        { id: `utc-base-stay-${decisionIndex}`, title: `Conserver ${context.teamName} comme base`, detail: 'Refuser ce déménagement et faire venir ponctuellement les spécialistes nécessaires. Une nouvelle expatriation pourra être proposée plus tard.', effects: { composure: 2, discipline: 1 }, fatigue: -2, readiness: 9, reaction: 'loyalty' },
       ],
     }
   }
@@ -2697,7 +2701,6 @@ function getCareerOpportunityQuestion(stageIndex: number, styleId: string, decis
       prompt: 'Depuis le départ du coach de star, aucun bonus de coaching ne soutient la progression. Un entraîneur du circuit accepte de reconstruire le projet.',
       choices: [
         { id: `coach-recovery-hire-${decisionIndex}`, title: 'Engager le coach du circuit', detail: 'Retrouver le socle +10 sur toutes les disciplines et une direction claire pour les prochains camps.', effects: { discipline: 1, composure: 1 }, fatigue: 2, readiness: 8, coachTier: 0, coachName: 'Coach du circuit', reaction: 'professionalism' },
-        { id: `coach-recovery-consult-${decisionIndex}`, title: 'Acheter une consultation ponctuelle', detail: 'Améliorer ce camp sans retrouver de bonus permanent de coaching.', effects: { fightIq: 2 }, fatigue: 5, readiness: 7, reaction: 'ambition' },
         { id: `coach-recovery-alone-${decisionIndex}`, title: 'Continuer sans coach', detail: 'Conserver son autonomie, mais rester sans aucun bonus de progression lié au coaching.', effects: { confidence: 1, discipline: -1 }, fatigue: 7, readiness: 4, reaction: 'risk' },
       ],
     }
@@ -2717,17 +2720,16 @@ function getCareerOpportunityQuestion(stageIndex: number, styleId: string, decis
       prompt: 'Les dernières victoires ont attiré un entraîneur reconnu. Son réseau et sa méthode peuvent accélérer la progression, mais son arrivée bouleversera la hiérarchie du camp.',
       choices: [
         { id: `coach-hire-${nextTier}`, title: `Engager ${coach} comme coach principal`, detail: `Payer ${formatMoney(cost)} et lui confier la direction sportive. ${getMmaCoachBonusSummary(nextTier)}${nextTier === 3 ? ' ; ce coach de star partira après trois défaites consécutives.' : '.'}`, effects: { fightIq: 2, discipline: 1, composure: 1 }, fatigue: 4, readiness: 10, money: -cost, coachTier: nextTier, coachName: coach, teamName: context.teamName, reaction: 'ambition' },
-        { id: `coach-consult-${nextTier}`, title: 'Acheter un camp de consultation', detail: `Investir ${formatMoney(Math.round(cost * .45))} sans remplacer le coach actuel.`, effects: { fightIq: 2, technique: 1 }, fatigue: 7, readiness: 11, money: -Math.round(cost * .45), reaction: 'professionalism' },
         { id: `coach-loyal-${nextTier}`, title: 'Rester fidèle au coach historique', detail: 'Préserver la confiance et la continuité, au prix d’une progression moins accélérée.', effects: { composure: 2, discipline: 1 }, fatigue: -2, readiness: 8, reaction: 'loyalty' },
       ],
     }
   }
 
-  if (stageIndex >= 6 && context.currentRank !== null) {
+  if (stageIndex >= 6 && context.currentRank !== null && (context.currentCountryId !== 'usa' || !shouldOfferCareerRelocation(context.relocationCount))) {
     return getUtcCareerBaseQuestion(decisionIndex, context)
   }
 
-  if (context.relocationOffersSeen >= MAX_RELOCATION_QUESTIONS_PER_CAREER) {
+  if (!shouldOfferCareerRelocation(context.relocationCount)) {
     return getLongTermInvestmentQuestion(stageIndex, decisionIndex, context)
   }
 
@@ -3045,13 +3047,8 @@ function getCampQuestion(week: number, stageIndex: number, styleId: string, noto
       const mediaQuestion = getSpecialEventQuestion(notoriety, stageIndex)
       return { ...mediaQuestion, eventId: `media-guarantee-${Math.floor(decisionIndex / 10)}`, category: 'Média' }
     }
-    const utcUsBaseOfferAvailable = stageIndex >= 6
-      && narrativeContext.currentRank !== null
-      && narrativeContext.currentCountryId !== 'usa'
-      && !narrativeContext.eventHistory.some((eventId) => eventId.startsWith('utc-base-usa-offer'))
-    if (narrativeSlot === 5 && utcUsBaseOfferAvailable) {
-      return getUtcCareerBaseQuestion(decisionIndex, narrativeContext)
-    }
+    const relocationStillRequired = shouldOfferCareerRelocation(narrativeContext.relocationCount)
+    if (narrativeSlot === 5 && relocationStillRequired) return getCareerOpportunityQuestion(stageIndex, styleId, decisionIndex, narrativeContext)
     const coachingArcEligible = narrativeContext.age >= 34 && stageIndex >= 3 && narrativeContext.totalWins >= 10
       && !['declined', 'completed'].includes(narrativeContext.coachingArc.status)
       && !hasRecentEventFamily(narrativeContext.eventHistory, 'coach-legacy-', 4)
@@ -4205,7 +4202,7 @@ function scoreColor(value: number) {
 }
 
 export default function MmaCareerGame({ identity, style, physical, background, initialTraits, initialPersonality, onReturnToMenu, progressSaveKey = defaultProgressSaveKey, onProgressSaved }: Props) {
-  const [progress, setProgress] = useState<CareerProgress>(() => loadProgress(initialTraits, initialPersonality, progressSaveKey))
+  const [progress, setProgress] = useState<CareerProgress>(() => loadProgress(initialTraits, initialPersonality, progressSaveKey, background.country.id))
   const [showCareerFile, setShowCareerFile] = useState(false)
   const [decisionReveal, setDecisionReveal] = useState<DecisionReveal | null>(null)
   const travelPlan = getTravelPlan(background.country.id)
@@ -4300,6 +4297,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
     upcomingOpponentArchetype: progress.scheduledOpponent?.archetype ?? progress.pendingRematchOpponent?.archetype ?? null,
     fightCampPreparation: progress.fightCampPreparation ?? { takedownDefense: 0, lowKickGameplan: 0, opponentPlanChosen: false },
     relocationOffersSeen: progress.relocationOffersSeen ?? 0,
+    relocationCount: progress.relocationCount ?? 0,
     investmentVentures: progress.investmentVentures ?? [],
     firstTitleMonth: careerStats.firstTitleMonth ?? null,
     utcTitleMonth: careerStats.utcTitleMonth ?? null,
@@ -4344,6 +4342,13 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       : archetypeSignatureEligible
         ? archetypeSignatureQuestion!
       : standardQuestion
+  const coachOfferChoice = currentQuestion.eventId?.startsWith('coach-')
+    ? currentQuestion.choices.find((choice) => choice.coachTier !== undefined)
+    : undefined
+  const coachRefusalChoice = coachOfferChoice
+    ? currentQuestion.choices.find((choice) => choice.id !== coachOfferChoice.id)
+    : undefined
+  const isCoachOffer = Boolean(coachOfferChoice && coachRefusalChoice)
   const questionCategorySlug = getQuestionCategorySlug(currentQuestion.category)
   const financialNarrativeVisual = getFinancialNarrativeVisual(currentQuestion, activeCountryId, wealth)
   const largestCapitalMove = Math.max(0, ...currentQuestion.choices.map((choice) => Math.max(Math.abs(choice.money ?? 0), choice.investment ?? 0, choice.sponsorship ?? 0)))
@@ -5463,6 +5468,9 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         getPlayerUtcRank(current.utcRankingPoints ?? 0),
       ).minMonthsBetweenFights,
       hostCountryId: travelPlan.hostCountryId,
+      trainingBaseCity: travelPlan.destinationCity,
+      relocationCount: (current.relocationCount ?? 0) + (travelPlan.hostCountryId !== (current.hostCountryId ?? background.country.id) ? 1 : 0),
+      personalMilestones: [`Expatriation initiale à ${travelPlan.destinationCity}`, ...(current.personalMilestones ?? [])].slice(0, 12),
       fatigue: clamp(current.fatigue - 15),
       readiness: clamp(current.readiness + 8),
       journal: [
@@ -5567,6 +5575,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         const nextCycle = (current.activeContract?.cycle ?? 0) + 1
         const totalFights = offer.proposedFights ?? 5
         const purseMultiplier = normalizeContractPurseMultiplier(offer.proposedPurseMultiplier ?? current.activeContract?.purseMultiplier)
+        const payDirection = purseMultiplier >= normalizeContractPurseMultiplier(current.activeContract?.purseMultiplier) ? 'revalorisée' : 'ajustée'
         return {
           ...current,
           ...titleStateFor('utc'),
@@ -5575,7 +5584,7 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           pendingContractOffer: null,
           contractMarket: null,
           utcApproachDeclinedCycle: null,
-          journal: [`Nouveau contrat UTC : ${totalFights} combats, rémunération par combat revalorisée de ${formatMultiplierChange(purseMultiplier)}.`, ...current.journal].slice(0, 6),
+          journal: [`Nouveau contrat UTC : ${totalFights} combats, rémunération par combat ${payDirection} de ${formatMultiplierChange(purseMultiplier)}.`, ...current.journal].slice(0, 6),
         }
       }
       const currentGflRankForUtcMatchmaking = getPlayerGflRank(current.gflRankingPoints ?? 0)
@@ -6312,6 +6321,10 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         contractJournal.push(`Recul sportif : les résultats ne permettent plus de rester au niveau ${careerStages[current.stageIndex].shortName}.`)
       }
 
+      if (current.stageIndex >= 6 && !isBmfFight) {
+        utcRecentResults = [...utcRecentResults, won ? 'W' as const : 'L' as const].slice(-UTC_DISMISSAL_LOSS_STREAK)
+      }
+
       if (current.stageIndex === 6 && !isBmfFight) {
         const previousRank = getPlayerUtcRank(utcRankingPoints)
         const utcOpponentRank = current.scheduledOpponent?.ranking ?? null
@@ -6320,7 +6333,6 @@ export default function MmaCareerGame({ identity, style, physical, background, i
           ? getRankedWinPointGain('utc', finish, utcOpponentRank, previousRank) + eliteAcceleration.rankingPointBonus
           : previousRank && previousRank <= 5 ? -5 : -4
         utcRankingPoints = clamp(utcRankingPoints + rankingChange, 0, 32)
-        utcRecentResults = [...utcRecentResults, won ? 'W' as const : 'L' as const].slice(-5)
         if (won) utcWins += 1
         const nextRank = getPlayerUtcRank(utcRankingPoints)
         const hasPromisingProspect = badges.includes(promisingProspectBadge)
@@ -6342,7 +6354,6 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       if (current.stageIndex === 7 && !won && !isBmfFight) {
         stageIndex = 6
         utcRankingPoints = 20
-        utcRecentResults = ['L']
         titleShotBlockedUntil = current.week + 18
         contractJournal.push(`Le combat pour la ceinture est perdu : retour #${getPlayerUtcRank(utcRankingPoints) ?? 7} et nouvelle série de trois victoires obligatoire après dix-huit mois de blocage.`)
       }
@@ -6354,7 +6365,6 @@ export default function MmaCareerGame({ identity, style, physical, background, i
       if (current.stageIndex === 8 && !won && !isBmfFight) {
         stageIndex = 6
         utcRankingPoints = 26
-        utcRecentResults = ['L']
         titleShotBlockedUntil = current.week + 18
         contractJournal.push('La ceinture UTC est perdue : retour #4 et fermeture de la route au titre pendant dix-huit mois.')
       }
@@ -6506,8 +6516,26 @@ export default function MmaCareerGame({ identity, style, physical, background, i
         }
         nextActiveContract = updatedContract
 
-        if (updatedContract.completed >= updatedContract.totalFights) {
-          const contractWinRate = updatedContract.wins / updatedContract.totalFights
+        const contractWinRate = updatedContract.wins / updatedContract.totalFights
+        if (shouldDismissFromUtc(utcRecentResults)) {
+          pendingContractOffer = {
+            kind: 'gfl-relegation',
+            title: 'Sept défaites consécutives mettent fin au contrat UTC',
+            detail: `La direction active son seuil de licenciement après ${UTC_DISMISSAL_LOSS_STREAK} défaites UTC d’affilée. La GFL propose immédiatement cinq combats pour relancer la carrière.`,
+            organization: 'GFL · Global Fighters League',
+            proposedFights: 5,
+            proposedPurseMultiplier: 1,
+            proposedPursePerFight: getFightPurse(5, traits.notoriety, record, current.careerStats),
+          }
+          pendingContractExit = {
+            league: 'utc',
+            organization: 'UTC · United Titan Championship',
+            contractRecord: `${updatedContract.wins}-${updatedContract.losses}`,
+            message: `${UTC_DISMISSAL_LOSS_STREAK} défaites consécutives à l’UTC déclenchent le licenciement. Le contrat prend fin, quel que soit le nombre de combats restant dans le cycle.`,
+            nextStep: 'La GFL propose directement une relance de cinq combats. Vous pourrez accepter cette offre ou tester librement le marché.',
+          }
+          contractJournal.push(`${UTC_DISMISSAL_LOSS_STREAK} DÉFAITES UTC CONSÉCUTIVES · Licenciement et proposition immédiate de relance en GFL.`)
+        } else if (updatedContract.completed >= updatedContract.totalFights) {
           if (contractWinRate >= 0.6) {
             const proposedFights: 5 | 10 = contractWinRate === 1 ? 10 : 5
             const revaluation = contractWinRate === 1 ? 1.35 : contractWinRate >= 0.8 ? 1.2 : 1.08
@@ -6532,23 +6560,24 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               ? 'Cycle UTC parfait : la ligue propose dix combats et une forte revalorisation.'
               : 'Bilan UTC positif : un contrat successif plus fructueux est proposé.')
           } else {
+            const proposedPurseMultiplier = normalizeContractPurseMultiplier(Math.round(updatedContract.purseMultiplier * .92 * 100) / 100)
+            const renewalRank = getPlayerUtcRank(utcRankingPoints)
+            const renewalChampion = (current.activeLeagueTitle === 'utc' || current.stageIndex === 8 || fight.championshipLeague === 'utc' && won) && !(fight.titleDefense && !won)
+            const renewalStage = renewalChampion ? 8 : stageIndex >= 7 ? 7 : 6
             pendingContractOffer = {
-              kind: 'gfl-relegation',
-              title: 'L’UTC ne renouvelle pas le contrat',
-              detail: `Le cycle se termine sur un bilan de ${updatedContract.wins}-${updatedContract.losses} (${Math.round(contractWinRate * 100)} % de victoires). La direction pousse le combattant vers la sortie, mais la GFL lui offre cinq combats pour rebondir.`,
-              organization: 'GFL · Global Fighters League',
-              proposedFights: 5,
-              proposedPurseMultiplier: 1,
-              proposedPursePerFight: getFightPurse(5, traits.notoriety, record, current.careerStats),
-            }
-            pendingContractExit = {
-              league: 'utc',
+              kind: 'utc-renewal',
+              title: 'L’UTC maintient le combattant sous surveillance',
+              detail: `Le cycle se termine sur un bilan de ${updatedContract.wins}-${updatedContract.losses} (${Math.round(contractWinRate * 100)} %). Le contrat est prolongé de cinq combats avec une rémunération revue à la baisse. Le licenciement ne pourra intervenir qu’après ${UTC_DISMISSAL_LOSS_STREAK} défaites UTC consécutives.`,
               organization: 'UTC · United Titan Championship',
-              contractRecord: `${updatedContract.wins}-${updatedContract.losses}`,
-              message: `Avec ${Math.round(contractWinRate * 100)} % de victoires sur ce cycle, vos performances n’ont pas convaincu la direction de l’UTC. Votre contrat ne sera pas renouvelé.`,
-              nextStep: 'La GFL propose une relance de cinq combats. Vous pourrez accepter cette offre ou tester librement le marché.',
+              proposedFights: 5,
+              proposedPurseMultiplier,
+              proposedPursePerFight: Math.round(getFightPurse(renewalStage, traits.notoriety, record, current.careerStats, {
+                rank: renewalRank,
+                isChampion: renewalChampion,
+                isTitleFight: renewalStage >= 7,
+              }) * proposedPurseMultiplier),
             }
-            contractJournal.push('Bilan UTC insuffisant : sortie de l’élite et proposition de relance en GFL.')
+            contractJournal.push(`Bilan UTC insuffisant, mais seuil de licenciement non atteint : nouveau cycle probatoire de cinq combats.`)
           }
         }
       }
@@ -7678,21 +7707,6 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               {activeTitleReign ? <small>CEINTURE DÉTENUE · depuis {getCareerCalendar(activeTitleReign.startMonth).label} · {activeTitleReign.defenses} défense{activeTitleReign.defenses > 1 ? 's' : ''}</small> : null}
             </div>
 
-            <div className="mma-domain-grid">
-              <Domain label="Striking" value={domains.striking} />
-              <Domain label="Lutte / projections" value={domains.wrestling} />
-              <Domain label="Sol" value={domains.ground} />
-              <Domain label="Défense" value={domains.defense} />
-              <Domain label="Cardio" value={domains.cardio} />
-            </div>
-            <AttributeDashboard
-              traits={progress.traits}
-              coachTier={progress.coachTier ?? 0}
-              countryId={activeCountryId}
-              careerBadges={progress.badges ?? []}
-              personalityBadges={progress.personalityBadges ?? []}
-            />
-
             {age >= 38 ? (
               <div className="mma-decline-warning"><span>PHASE DE DÉCLIN · {age} ANS</span><p>Le physique régresse progressivement. L’expérience, le Fight IQ, le repos et la sélection des combats deviennent déterminants pour prolonger la carrière jusqu’à {retirementAge} ans.</p></div>
             ) : null}
@@ -7719,34 +7733,48 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               </div>
             ) : null}
 
-            <div className="mma-training-header">
-              <div>
-                <span className="mma-question-timeline">{careerDate.label} → {getCareerCalendar(progress.week + currentDecisionMonths).label}</span>
-                <h2>{currentQuestion.title}</h2>
-                <small>{isFreeAgent ? `Prochaine offre possible dans ${monthsUntilContractOffer} mois` : `Combat dans ${monthsUntilFight} mois`} · cette décision couvre {currentDecisionMonths} mois.</small>
-              </div>
-              <div className="mma-resource-bars">
-                <ResourceBar label="Fatigue" value={progress.fatigue} danger />
-                <ResourceBar label="Préparation" value={progress.readiness} />
-              </div>
-            </div>
+            {isCoachOffer && coachOfferChoice && coachRefusalChoice ? (
+              <CoachOfferCard
+                currentCoachName={progress.coachName ?? 'Coach du club formateur'}
+                currentCoachTier={progress.coachTier ?? 0}
+                offer={coachOfferChoice}
+                refusal={coachRefusalChoice}
+                cash={finances.cash}
+                onAccept={() => answerCampQuestion(coachOfferChoice)}
+                onRefuse={() => answerCampQuestion(coachRefusalChoice)}
+              />
+            ) : (
+              <>
+                <div className="mma-training-header">
+                  <div>
+                    <span className="mma-question-timeline">{careerDate.label} → {getCareerCalendar(progress.week + currentDecisionMonths).label}</span>
+                    <h2>{currentQuestion.title}</h2>
+                    <small>{isFreeAgent ? `Prochaine offre possible dans ${monthsUntilContractOffer} mois` : `Combat dans ${monthsUntilFight} mois`} · cette décision couvre {currentDecisionMonths} mois.</small>
+                  </div>
+                  <div className="mma-resource-bars">
+                    <ResourceBar label="Fatigue" value={progress.fatigue} danger />
+                    <ResourceBar label="Préparation" value={progress.readiness} />
+                  </div>
+                </div>
 
-            <div className={`mma-camp-question question-${questionCategorySlug}`}>
-              <p>{currentQuestion.prompt}</p>
-              <div>
-                {currentQuestion.choices.map((choice) => {
-                  const unavailable = (choice.money ?? 0) < 0 && finances.cash < Math.abs(choice.money ?? 0)
-                  const choiceTone = getChoiceTone(choice, currentQuestion.choices)
-                  return (
-                    <button type="button" className={`choice-tone-${choiceTone.tone}`} key={choice.id} onClick={() => answerCampQuestion(choice)} disabled={unavailable || Boolean(pendingContractOffer)}>
-                      <i className="mma-choice-tone">{choiceTone.label}</i>
-                      <strong>{choice.title}</strong>
-                      {unavailable ? <em>Indisponible</em> : null}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
+                <div className={`mma-camp-question question-${questionCategorySlug}`}>
+                  <p>{currentQuestion.prompt}</p>
+                  <div>
+                    {currentQuestion.choices.map((choice) => {
+                      const unavailable = (choice.money ?? 0) < 0 && finances.cash < Math.abs(choice.money ?? 0)
+                      const choiceTone = getChoiceTone(choice, currentQuestion.choices)
+                      return (
+                        <button type="button" className={`choice-tone-${choiceTone.tone}`} key={choice.id} onClick={() => answerCampQuestion(choice)} disabled={unavailable || Boolean(pendingContractOffer)}>
+                          <i className="mma-choice-tone">{choiceTone.label}</i>
+                          <strong>{choice.title}</strong>
+                          {unavailable ? <em>Indisponible</em> : null}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
 
             {waitingForTravel ? (
               <div className={`mma-travel-offer ${travelOfferAvailable ? 'available' : ''}`}>
@@ -7785,6 +7813,17 @@ export default function MmaCareerGame({ identity, style, physical, background, i
               </div>
             </div>
           </section>
+
+          <FighterProfileRail
+            traits={progress.traits}
+            coachTier={progress.coachTier ?? 0}
+            coachName={progress.coachName ?? 'Coach du club formateur'}
+            countryId={activeCountryId}
+            styleId={style.id}
+            careerBadges={progress.badges ?? []}
+            personalityBadges={progress.personalityBadges ?? []}
+            badgeProgress={progress.badgeProgress ?? {}}
+          />
 
           <aside className={`mma-journal ${showCareerFile ? 'is-open' : ''}`} aria-hidden={!showCareerFile}>
             <button type="button" className="mma-file-close" onClick={() => setShowCareerFile(false)}>Fermer ×</button>
@@ -8467,33 +8506,147 @@ function Domain({ label, value }: { label: string; value: number }) {
   )
 }
 
-function AttributeDashboard({ traits, coachTier, countryId, careerBadges, personalityBadges }: { traits: TraitScores; coachTier: number; countryId: string; careerBadges: string[]; personalityBadges: string[] }) {
+const coachComparisonTraits: TraitKey[] = ['technique', 'athleticism', 'fightIq', 'wrestling', 'grappling', 'defense', 'discipline', 'composure', 'resilience', 'confidence']
+
+function CoachOfferCard({ currentCoachName, currentCoachTier, offer, refusal, cash, onAccept, onRefuse }: {
+  currentCoachName: string
+  currentCoachTier: number
+  offer: CampQuestionChoice
+  refusal: CampQuestionChoice
+  cash: number
+  onAccept: () => void
+  onRefuse: () => void
+}) {
+  const proposedTier = offer.coachTier ?? currentCoachTier
+  const currentBonuses = getMmaCoachBonuses(currentCoachTier)
+  const proposedBonuses = getMmaCoachBonuses(proposedTier)
+  const price = Math.abs(Math.min(0, offer.money ?? 0))
+  const unavailable = price > cash
+  const gains = coachComparisonTraits.filter((trait) => (proposedBonuses[trait] ?? 0) > (currentBonuses[trait] ?? 0))
+  const losses = coachComparisonTraits.filter((trait) => (proposedBonuses[trait] ?? 0) < (currentBonuses[trait] ?? 0))
+
+  return (
+    <section className="mma-coach-offer-card">
+      <header>
+        <span className="mma-kicker">OFFRE DE COACH · DÉCISION SPORTIVE</span>
+        <h2>{offer.coachName ?? 'Un nouveau coach'} veut prendre la direction du camp</h2>
+        <p>Comparez son impact réel avec votre encadrement actuel avant de remplacer votre coach.</p>
+      </header>
+      <div className="mma-coach-versus">
+        <article className="current">
+          <small>COACH ACTUEL</small>
+          <strong>{currentCoachName}</strong>
+          <span>{currentCoachTier < 0 ? 'Aucun coach principal' : `Niveau ${currentCoachTier}/3`}</span>
+          <p>{getMmaCoachBonusSummary(currentCoachTier)}</p>
+        </article>
+        <b aria-hidden="true">VS</b>
+        <article className="candidate">
+          <small>CANDIDAT</small>
+          <strong>{offer.coachName ?? 'Coach du circuit'}</strong>
+          <span>Niveau {proposedTier}/3</span>
+          <p>{getMmaCoachBonusSummary(proposedTier)}</p>
+        </article>
+      </div>
+      <div className="mma-coach-comparison" aria-label="Comparaison des bonus de progression">
+        <div className="heading"><span>Attribut entraîné</span><span>Actuel</span><span>Candidat</span><span>Écart</span></div>
+        {coachComparisonTraits.map((trait) => {
+          const currentBonus = currentBonuses[trait] ?? 0
+          const proposedBonus = proposedBonuses[trait] ?? 0
+          const delta = proposedBonus - currentBonus
+          return (
+            <div key={trait}>
+              <strong>{traitLabelsForTradeoff[trait]}</strong>
+              <span>+{currentBonus}%</span>
+              <span>+{proposedBonus}%</span>
+              <b className={delta > 0 ? 'positive' : delta < 0 ? 'negative' : 'neutral'}>{delta > 0 ? `+${delta}` : delta}%</b>
+            </div>
+          )
+        })}
+      </div>
+      <div className="mma-coach-balance">
+        <div className="positive"><small>CE QUE VOUS GAGNEZ</small><strong>{gains.length > 0 ? gains.map((trait) => traitLabelsForTradeoff[trait]).join(' · ') : 'Aucune discipline supplémentaire'}</strong></div>
+        <div className={losses.length > 0 ? 'negative' : 'neutral'}><small>CE QUE VOUS PERDEZ</small><strong>{losses.length > 0 ? losses.map((trait) => traitLabelsForTradeoff[trait]).join(' · ') : 'Aucun recul de progression'}</strong></div>
+      </div>
+      <div className="mma-coach-terms">
+        <span><small>COÛT IMMÉDIAT</small><strong>{price > 0 ? formatMoney(price) : 'Aucun'}</strong></span>
+        <span><small>PRÉPARATION</small><strong>+{offer.readiness}</strong></span>
+        <span><small>FATIGUE</small><strong>+{offer.fatigue}</strong></span>
+        <p>{offer.detail}</p>
+      </div>
+      <footer>
+        <button type="button" onClick={onAccept} disabled={unavailable}>{unavailable ? `Trésorerie insuffisante · ${formatMoney(price)}` : `Accepter ${offer.coachName ?? 'le coach'}`}</button>
+        <button type="button" className="secondary" onClick={onRefuse}>Refuser · {refusal.title}</button>
+      </footer>
+    </section>
+  )
+}
+
+function BadgeTooltip({ title, description, tone = 'active' }: { title: string; description: string; tone?: 'active' | 'honorific' | 'locked' }) {
+  return (
+    <span className={`mma-badge-tooltip badge-${tone}`} tabIndex={0}>
+      <b>{tone === 'honorific' ? '◇' : tone === 'locked' ? '◈' : '◆'} {title}</b>
+      <span role="tooltip">{description}</span>
+    </span>
+  )
+}
+
+function FighterProfileRail({ traits, coachTier, coachName, countryId, styleId, careerBadges, personalityBadges, badgeProgress }: {
+  traits: TraitScores
+  coachTier: number
+  coachName: string
+  countryId: string
+  styleId: string
+  careerBadges: string[]
+  personalityBadges: string[]
+  badgeProgress: Record<string, number>
+}) {
+  const domains = getDomains(traits)
   const coachBonuses = getMmaCoachBonuses(coachTier)
   const countrySpecialization = getMmaCountrySpecialization(countryId)
   const activeCareerBadges = careerBadges.map(getMmaBadgeDefinition).filter((badge) => badge.gameplayStatus === 'active')
   const honorificCareerBadges = careerBadges.map(getMmaBadgeDefinition).filter((badge) => badge.gameplayStatus === 'honorific')
+  const styleBadge = getMmaStyleBadge(styleId)
+  const styleBadgeUnlocked = careerBadges.includes(styleBadge.title)
   return (
-    <details className="mma-attribute-dashboard">
-      <summary>
-        <span>ATTRIBUTS DÉTAILLÉS</span>
-        <strong>Base, coach, pays et badges</strong>
-      </summary>
+    <aside className="mma-profile-rail" aria-label="Attributs et badges du combattant">
+      <header>
+        <span>PROFIL DU FIGHTER</span>
+        <strong>Attributs & badges</strong>
+      </header>
+      <div className="mma-rail-domains">
+        {(Object.entries(domains) as Array<[keyof typeof domains, number]>).map(([domain, value]) => (
+          <span key={domain}><small>{mmaDomainLabels[domain]}</small><strong>{value}</strong><i><b style={{ width: `${value}%` }} /></i></span>
+        ))}
+      </div>
       <div className="mma-attribute-list">
         {(Object.keys(traitLabelsForTradeoff) as TraitKey[]).map((trait) => (
           <div key={trait}>
             <span>{traitLabelsForTradeoff[trait]}</span>
             <strong>{Math.round(traits[trait])}</strong>
-            <small>{coachBonuses[trait] ? `Coach +${coachBonuses[trait]} progression` : 'Valeur de carrière'}</small>
+            <small>{coachBonuses[trait] ? `Progression coach +${coachBonuses[trait]}%` : 'Valeur de carrière'}</small>
           </div>
         ))}
       </div>
       <div className="mma-attribute-sources">
-        <p><span>COACH</span><strong>{getMmaCoachBonusSummary(coachTier)}</strong></p>
+        <p><span>COACH</span><strong>{coachName} · {getMmaCoachBonusSummary(coachTier)}</strong></p>
         <p><span>PAYS</span><strong>{countrySpecialization ? `${countrySpecialization.label} · ${Object.entries(countrySpecialization.gains).map(([trait, gain]) => `${traitLabelsForTradeoff[trait as TraitKey]} +${gain}/entraînement`).join(' · ')}` : 'Formation généraliste · aucun bonus local spécialisé'}</strong></p>
-        <p><span>BADGES ACTIFS</span><strong>{[...personalityBadges, ...activeCareerBadges.map((badge) => badge.title)].join(' · ') || 'Aucun bonus de badge actif'}</strong></p>
-        <p><span>ACCOMPLISSEMENTS</span><strong>{honorificCareerBadges.map((badge) => badge.title).join(' · ') || 'Aucun badge honorifique'}</strong></p>
       </div>
-    </details>
+      <section className="mma-rail-badges">
+        <small>BADGES · SURVOLEZ OU SÉLECTIONNEZ POUR LIRE</small>
+        <div>
+          {personalityBadges.slice(0, MAX_ACTIVE_PERSONALITY_BADGES).map((badge) => <BadgeTooltip key={`personality-${badge}`} title={badge} description={getPersonalityBadgeImpact(badge)} />)}
+          {activeCareerBadges.map((badge) => <BadgeTooltip key={`career-${badge.title}`} title={badge.title} description={badge.description} />)}
+          {!styleBadgeUnlocked ? <BadgeTooltip tone="locked" title={`${styleBadge.title} · ${badgeProgress[styleBadge.title] ?? 0}/3`} description={`À DÉBLOQUER · ${styleBadge.description.replace(/^ACTIF · /, '')} Encore ${Math.max(0, 3 - (badgeProgress[styleBadge.title] ?? 0))} improvisation(s) réussie(s) avant déblocage.`} /> : null}
+          {personalityBadges.length === 0 && activeCareerBadges.length === 0 && styleBadgeUnlocked ? <span className="mma-no-badge">Aucun bonus actif.</span> : null}
+        </div>
+      </section>
+      <section className="mma-rail-badges honorific">
+        <small>ACCOMPLISSEMENTS</small>
+        <div>{honorificCareerBadges.length > 0
+          ? honorificCareerBadges.map((badge) => <BadgeTooltip key={`honorific-${badge.title}`} tone="honorific" title={badge.title} description={badge.description} />)
+          : <span className="mma-no-badge">Aucun trophée honorifique.</span>}</div>
+      </section>
+    </aside>
   )
 }
 

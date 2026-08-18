@@ -1,6 +1,6 @@
-import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getBmfNotorietyDelta, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, type UtcRecruitmentInput } from '../src/mmaBalance'
+import { canOfferBmfChampionship, countsTowardLeagueContract, evaluateUtcRecruitment, getBmfNotorietyDelta, getLeagueStandingRank, getMajorLeagueBasePurse, getMajorLeagueCelebrityTier, getPromotionEntryOpponentRank, getRankedWinPointGain, getRankFromPoints, isGflBuyoutEligible, isGflTitleShotEligible, isUtcTitleShotEligible, shouldDismissFromUtc, UTC_DISMISSAL_LOSS_STREAK, type UtcRecruitmentInput } from '../src/mmaBalance'
 import { getAlternativeContractOrganization, getAvailableContractMarketLeague, getContractMarketQuestionsBeforeOffer, getContractMarketWaitMonths, getMajorLeagueRefusalCooldown, shouldPrioritizeUtcAfterGflRenewal } from '../src/mmaContractMarket'
-import { investmentVentureTemplates, MAX_RELOCATION_QUESTIONS_PER_CAREER, resolveInvestmentVenture } from '../src/mmaCareerInvestments'
+import { investmentVentureTemplates, MAX_RELOCATIONS_PER_CAREER, resolveInvestmentVenture, shouldOfferCareerRelocation } from '../src/mmaCareerInvestments'
 import { getLuxuryExpenseAmount, getPassiveInvestmentAnnualReturn, getSpendingProfile } from '../src/mmaFinancialBalance'
 import { addUtcDivisionBelts, getMmaChampionshipSummary, reconcileMmaChampionshipStats } from '../src/mmaChampionships'
 import { getMmaCombatProfile, getMmaDomains, getMmaKoWeightModifier, getMmaPopularitySponsorFactor, getMmaProfileFightModifiers, getMmaPublicVisibility, getMmaStandardFinishChance, migrateMmaTraitScores } from '../src/mmaAttributes'
@@ -80,7 +80,10 @@ assert(firstPrivateOffer !== secondPrivateOffer, 'Deux offres privées successiv
 assert(isGflBuyoutEligible(28, 6, 78, 8, 2, 2, 5, 80, 0), 'Un vétéran 28-6 classé doit intéresser la GFL avant la fin de son contrat local.')
 assert(!isGflBuyoutEligible(28, 6, 78, 8, 1, 1, 5, 80, 0), 'La GFL doit attendre deux preuves dans le contrat local en cours.')
 assert(!isGflBuyoutEligible(28, 6, 78, null, 2, 2, 5, 80, 0), 'Un gros palmarès non classé ne doit pas déclencher automatiquement un rachat GFL.')
-assert(MAX_RELOCATION_QUESTIONS_PER_CAREER === 2, 'Une carrière ne doit jamais proposer plus de deux questions de relocalisation.')
+assert(MAX_RELOCATIONS_PER_CAREER === 2, 'Une carrière ne doit jamais accepter plus de deux changements de pays d’entraînement.')
+assert(shouldOfferCareerRelocation(0) && shouldOfferCareerRelocation(1) && !shouldOfferCareerRelocation(2), 'Les expatriations doivent rester proposées tant que deux changements de pays n’ont pas été réellement acceptés.')
+assert(UTC_DISMISSAL_LOSS_STREAK === 7 && !shouldDismissFromUtc(['L', 'L', 'L', 'L', 'L', 'L']) && shouldDismissFromUtc(['L', 'L', 'L', 'L', 'L', 'L', 'L']), 'Le licenciement UTC doit survenir exactement à sept défaites consécutives.')
+assert(!shouldDismissFromUtc(['L', 'L', 'L', 'W', 'L', 'L', 'L']), 'Une victoire doit interrompre la série conduisant au licenciement UTC.')
 const stock = investmentVentureTemplates.find((venture) => venture.key === 'stock-market')!
 const crypto = investmentVentureTemplates.find((venture) => venture.key === 'crypto')!
 const stockOutcome = resolveInvestmentVenture({ ...stock, id: 'stock-test', principal: 10_000, openedMonth: 1, resolvesAt: 31 }, 0)
@@ -185,4 +188,4 @@ assert(getBoxingGalaAttributeGate(eliteEndgameTraits).eligible && !getBoxingGala
 assert(getDoubleUtcAttributeGate(eliteEndgameTraits).eligible && !getDoubleUtcAttributeGate({ ...eliteEndgameTraits, wrestling: 60, grappling: 60 }).eligible, 'La double ceinture doit exiger un fighter complet avec au moins deux armes offensives élite.')
 assert(getMmaLegacyAttributePoints(eliteEndgameTraits) === 3 && getMmaLegacyAttributePoints(balancedTraits) === 0, 'La maîtrise des attributs doit contribuer jusqu’à trois points au score de Legacy.')
 
-console.log('Régression MMA : 91 assertions validées.')
+console.log('Régression MMA : 94 assertions validées.')
