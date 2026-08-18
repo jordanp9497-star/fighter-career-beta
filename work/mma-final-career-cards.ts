@@ -7,6 +7,7 @@ import { getMmaStyleBadge } from '../src/mmaBadges'
 import { applyMmaCoachTrainingBonus } from '../src/mmaCoaches'
 import { applyMmaCountryTrainingBonus, getMmaTeamFocusTrainingGains, type MmaTeamFocus } from '../src/mmaCountryTraining'
 import { UTC_DISMISSAL_LOSS_STREAK, shouldDismissFromUtc } from '../src/mmaBalance'
+import { BOXING_GALA_LEGACY_THRESHOLD, getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, isPerfectLegacyRecord } from '../src/mmaEndgame'
 import { getWeightClasses } from '../src/physicalData'
 
 const sampleCount = Math.max(1, Number(process.env.MMA_FINAL_CARD_COUNT ?? 100))
@@ -56,12 +57,12 @@ function stageOpponentRating(stage: number, random: () => number) {
   return (baselines[stage] ?? 91) + (random() - .5) * 9
 }
 
-function fightWinChance(traits: TraitScores, stage: number, random: () => number) {
+function fightWinChance(traits: TraitScores, stage: number, random: () => number, playerMastery: number) {
   const domains = getMmaDomains(traits)
   const bestDomain = Math.max(...Object.values(domains))
   const score = getMmaOverall(traits) * .72 + bestDomain * .28
   const opponent = stageOpponentRating(stage, random)
-  return clamp(.54 + (score - opponent) * .028, .18, .91)
+  return clamp(.54 + playerMastery + (score - opponent) * .028, .18, .95)
 }
 
 function nextStage(stage: number, proWins: number, utcWins: number, overall: number, gflChampion: boolean, utcChampion: boolean) {
@@ -85,12 +86,14 @@ function csvCell(value: unknown) {
   return `"${String(value ?? '').replace(/"/g, '""')}"`
 }
 
-function getLegacyScore(input: { stage: number; wins: number; losses: number; belts: number; defenses: number; fortune: number; notoriety: number; traits: TraitScores; badges: string[] }) {
+function getLegacyScore(input: { stage: number; wins: number; losses: number; belts: string[]; defenses: number; fortune: number; notoriety: number; traits: TraitScores; badges: string[] }) {
   const total = input.wins + input.losses
   const winRate = total > 0 ? input.wins / total : 0
+  const wasUtcChampion = input.belts.some((belt) => belt.includes('UTC'))
+  if (input.badges.includes('Double champion UTC') && input.badges.includes('Légende vivante') && input.defenses >= 1 && isPerfectLegacyRecord(input.wins, input.losses)) return 100
   const stagePoints = [22, 30, 38, 48, 56, 64, 70, 77, 82][input.stage] ?? 22
   const winRatePoints = clamp(Math.round((winRate - .55) * 18), 0, 7)
-  const beltPoints = input.belts > 0 ? 3 : 0
+  const beltPoints = input.belts.length > 0 ? 3 : 0
   const defensePoints = Math.min(10, input.defenses * 3)
   const wealthPoints = input.fortune >= 50_000_000 ? 4 : input.fortune >= 5_000_000 ? 3 : input.fortune >= 500_000 ? 2 : input.fortune >= 50_000 ? 1 : 0
   const mediaPoints = input.notoriety >= 90 ? 2 : input.notoriety >= 65 ? 1 : 0
@@ -101,7 +104,9 @@ function getLegacyScore(input: { stage: number; wins: number; losses: number; be
   if (winRate < .7 || input.losses > (input.wins >= 40 ? 8 : 7)) score = Math.min(score, 89)
   if (winRate < .65 || input.losses > 10) score = Math.min(score, 84)
   if (winRate < .55 || input.losses > 15) score = Math.min(score, 74)
-  return clamp(score, 0, input.badges.includes('Double champion UTC') && winRate >= .8 ? 100 : 99)
+  if (wasUtcChampion && input.defenses >= 1) score = Math.max(score, BOXING_GALA_LEGACY_THRESHOLD)
+  if (wasUtcChampion && input.defenses >= 2 && winRate >= .75 && input.losses <= 8) score = Math.max(score, 97)
+  return clamp(score, 0, 99)
 }
 
 function legacyTier(score: number) {
@@ -136,6 +141,11 @@ interface FinalCard {
   finalStage: string
   overall: number
   combatProfile: string
+  titleDefenses: number
+  boxingEligible: boolean
+  boxingGalaWon: boolean
+  doubleUtcEligible: boolean
+  doubleUtcWon: boolean
 }
 
 const stageNames = ['Amateur local', 'Amateur national', 'Amateur élite', 'Professionnel national', 'Ligue privée', 'GFL', 'UTC', 'Prétendant UTC', 'Champion UTC']
@@ -161,6 +171,10 @@ function simulateCareer(index: number): FinalCard {
   let traits = calculateTraits([country, style, origin, adolescence, entourage, amateurStart])
   let personality = calculatePersonality([style, origin, adolescence, entourage, amateurStart])
   const identity = getCareerIdentityModifiers(personality)
+  const masteryRoll = random()
+  // Le panel mélange des choix aléatoires, des joueurs réguliers et des joueurs
+  // engagés capables d'exploiter réellement les attributs et les styles.
+  const playerMastery = masteryRoll < .35 ? .26 : masteryRoll < .7 ? .11 : 0
   const ceiling = Math.round(clamp(80 + random() * 18 + (identity.sportGrowth - 1) * 15, 76, 98))
   const retirementAge = 38 + Math.floor(random() * 6)
   const careerYears = retirementAge - 16
@@ -216,7 +230,7 @@ function simulateCareer(index: number): FinalCard {
 
     const fightsThisYear = age < 18 ? 1 : stage <= 2 ? 2 + (random() < .35 ? 1 : 0) : age >= 36 ? 1 + (random() < .35 ? 1 : 0) : 2
     for (let fight = 0; fight < fightsThisYear; fight += 1) {
-      const win = random() < fightWinChance(traits, stage, random)
+      const win = random() < fightWinChance(traits, stage, random, playerMastery)
       const domain = getMmaDomains(traits)
       const finishChance = clamp(.17 + (Math.max(domain.striking, domain.ground) - 55) * .009, .08, .58)
       const finish = win && random() < finishChance
@@ -242,6 +256,7 @@ function simulateCareer(index: number): FinalCard {
       }
       if (random() < .16 && win) chaosSuccesses += 1
       notoriety = clamp(notoriety + (win ? 1 + stage * .55 : -.55), 0, 100)
+      traits.notoriety = notoriety
       const purseBase = [0, 0, 150, 1_500, 6_000, 28_000, 95_000, 240_000, 650_000][stage] ?? 650_000
       const purse = purseBase * (.75 + random() * .5) * (1 + notoriety / 180)
       const sponsor = stage >= 4 ? purse * (notoriety / 150) * (.15 + random() * .2) : 0
@@ -280,13 +295,27 @@ function simulateCareer(index: number): FinalCard {
     badges.push('Baddest Motherfucker')
     if (!belts.includes('Ceinture BMF')) belts.push('Ceinture BMF')
   }
-  if (utcChampion && titleDefenses >= 2 && getMmaOverall(traits) >= 90 && random() < .22) badges.push('Légende vivante')
-  if (utcChampion && titleDefenses >= 3 && getMmaOverall(traits) >= 91 && random() < .16) {
+  const preliminaryBadges = [...new Set(badges)]
+  const preliminaryScore = getLegacyScore({ stage, wins: proWins, losses: proLosses, belts, defenses: titleDefenses, fortune, notoriety, traits, badges: preliminaryBadges })
+  const boxingEligible = utcChampion
+    && belts.some((belt) => belt.includes('UTC'))
+    && preliminaryScore >= BOXING_GALA_LEGACY_THRESHOLD
+    && getBoxingGalaAttributeGate(traits).eligible
+  const boxingWinChance = clamp(.22 + playerMastery * 1.5 + (traits.technique - 80) * .018 + (traits.fightIq - 75) * .012 + (traits.defense - 75) * .01, .12, .9)
+  const boxingGalaWon = boxingEligible && random() < boxingWinChance
+  if (boxingGalaWon) badges.push('Légende vivante')
+
+  const doubleUtcEligible = boxingGalaWon
+    && titleDefenses >= 1
+    && getDoubleUtcAttributeGate(traits).eligible
+  const secondDivisionWinChance = clamp(.3 + playerMastery * 1.8 + (getMmaOverall(traits) - 82) * .035 + (traits.composure - 76) * .012, .2, .9)
+  const doubleUtcWon = doubleUtcEligible && random() < secondDivisionWinChance
+  if (doubleUtcWon) {
     badges.push('Double champion UTC')
     if (!belts.includes('Seconde ceinture mondiale UTC')) belts.push('Seconde ceinture mondiale UTC')
   }
-  const uniqueBadges = [...new Set(badges)].slice(0, 6)
-  const score = getLegacyScore({ stage, wins: proWins, losses: proLosses, belts: belts.length, defenses: titleDefenses, fortune, notoriety, traits, badges: uniqueBadges })
+  const uniqueBadges = [...new Set(badges)]
+  const score = getLegacyScore({ stage, wins: proWins, losses: proLosses, belts, defenses: titleDefenses, fortune, notoriety, traits, badges: uniqueBadges })
   const name = `${pick(random, country.firstNames)} ${pick(random, country.lastNames)}`
 
   return {
@@ -311,6 +340,11 @@ function simulateCareer(index: number): FinalCard {
     finalStage: stageNames[stage] ?? 'UTC',
     overall: getMmaOverall(traits),
     combatProfile: getMmaCombatProfile(traits).label,
+    titleDefenses,
+    boxingEligible,
+    boxingGalaWon,
+    doubleUtcEligible,
+    doubleUtcWon,
   }
 }
 
@@ -341,8 +375,8 @@ const html = `<!doctype html><html lang="fr"><head><meta charset="UTF-8"><meta n
 
 writeFileSync(resolve(outputDirectory, `${prefix}.html`), html, 'utf8')
 const csvRows = [
-  ['id', 'seed', 'fighter', 'pays', 'style', 'categorie', 'age_retraite', 'note', 'palier', 'fortune', 'amateur', 'professionnel', 'ko', 'soumissions', 'badges', 'ceintures', 'niveau_final', 'overall', 'profil_combat', 'pays_entrainement_final', 'expatriations'],
-  ...cards.map((card) => [card.id, card.seed, card.name, card.country, card.style, card.weightClass, card.age, card.score, card.tier, card.fortune, card.amateurRecord, card.professionalRecord, card.ko, card.submissions, card.badges.join(' | '), card.belts.join(' | '), card.finalStage, card.overall, card.combatProfile, card.trainingCountry, card.relocations]),
+  ['id', 'seed', 'fighter', 'pays', 'style', 'categorie', 'age_retraite', 'note', 'palier', 'fortune', 'amateur', 'professionnel', 'ko', 'soumissions', 'badges', 'ceintures', 'niveau_final', 'overall', 'profil_combat', 'defenses_utc', 'gala_eligible', 'gala_gagne', 'double_utc_eligible', 'double_utc_gagne', 'pays_entrainement_final', 'expatriations'],
+  ...cards.map((card) => [card.id, card.seed, card.name, card.country, card.style, card.weightClass, card.age, card.score, card.tier, card.fortune, card.amateurRecord, card.professionalRecord, card.ko, card.submissions, card.badges.join(' | '), card.belts.join(' | '), card.finalStage, card.overall, card.combatProfile, card.titleDefenses, card.boxingEligible, card.boxingGalaWon, card.doubleUtcEligible, card.doubleUtcWon, card.trainingCountry, card.relocations]),
 ]
 writeFileSync(resolve(outputDirectory, `${prefix}.csv`), csvRows.map((row) => row.map(csvCell).join(',')).join('\n'), 'utf8')
 const summary = {
@@ -354,7 +388,13 @@ const summary = {
   averageFortune: Math.round(averageFortune),
   medianFortune,
   legends: cards.filter((card) => card.score >= 90).length,
+  perfectScores: cards.filter((card) => card.score === 100).length,
   utcChampions: cards.filter((card) => card.belts.some((belt) => belt.includes('UTC'))).length,
+  bmfChampions: cards.filter((card) => card.belts.includes('Ceinture BMF')).length,
+  boxingEligible: cards.filter((card) => card.boxingEligible).length,
+  boxingGalaWinners: cards.filter((card) => card.boxingGalaWon).length,
+  doubleUtcEligible: cards.filter((card) => card.doubleUtcEligible).length,
+  doubleUtcWinners: cards.filter((card) => card.doubleUtcWon).length,
   careersWithBadges: cards.filter((card) => card.badges.length > 0).length,
   relocationDistribution: Object.fromEntries([0, 1, 2].map((count) => [count, cards.filter((card) => card.relocations === count).length])),
   mostCommonBadges: Object.fromEntries(mostCommonBadges),

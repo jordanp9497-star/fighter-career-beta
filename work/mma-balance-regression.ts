@@ -9,7 +9,7 @@ import { getCareerIdentityModifiers, getPersonalityBadgeGameplayEffects, getPers
 import { getMmaBadgeDefinition, getMmaStyleBadge, getMmaStyleBadgeEffect } from '../src/mmaBadges'
 import { applyMmaCountryTrainingBonus, getMmaCountrySpecialization, getMmaDestinationEffects, getMmaTeamFocusTrainingGains } from '../src/mmaCountryTraining'
 import { applyMmaCoachTrainingBonus, canOfferMmaCoachTier, getMmaCoachBonuses, shouldStarCoachLeave } from '../src/mmaCoaches'
-import { getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, getMmaLegacyAttributePoints } from '../src/mmaEndgame'
+import { BOXING_GALA_LEGACY_THRESHOLD, getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, getMmaLegacyAttributePoints, isPerfectLegacyRecord, PERFECT_LEGACY_MAX_LOSSES, PERFECT_LEGACY_MIN_WIN_RATE } from '../src/mmaEndgame'
 
 function assert(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
@@ -187,5 +187,8 @@ const eliteEndgameTraits: TraitScores = { ...balancedTraits, technique: 90, athl
 assert(getBoxingGalaAttributeGate(eliteEndgameTraits).eligible && !getBoxingGalaAttributeGate({ ...eliteEndgameTraits, technique: 70 }).eligible, 'Le gala de boxe doit exiger un excellent striking et non plus seulement un score de Legacy.')
 assert(getDoubleUtcAttributeGate(eliteEndgameTraits).eligible && !getDoubleUtcAttributeGate({ ...eliteEndgameTraits, wrestling: 60, grappling: 60 }).eligible, 'La double ceinture doit exiger un fighter complet avec au moins deux armes offensives élite.')
 assert(getMmaLegacyAttributePoints(eliteEndgameTraits) === 3 && getMmaLegacyAttributePoints(balancedTraits) === 0, 'La maîtrise des attributs doit contribuer jusqu’à trois points au score de Legacy.')
+assert(BOXING_GALA_LEGACY_THRESHOLD === 94, 'Le gala de boxe doit devenir accessible dès 94 de Legacy.')
+assert(PERFECT_LEGACY_MIN_WIN_RATE === .75 && PERFECT_LEGACY_MAX_LOSSES === 8, 'Le palmarès du 100 doit exiger 75 % de victoires et huit défaites maximum.')
+assert(isPerfectLegacyRecord(24, 8) && !isPerfectLegacyRecord(23, 9) && !isPerfectLegacyRecord(20, 8), 'La validation du palmarès parfait doit appliquer simultanément le taux de victoires et la limite de défaites.')
 
-console.log('Régression MMA : 94 assertions validées.')
+console.log('Régression MMA : 97 assertions validées.')

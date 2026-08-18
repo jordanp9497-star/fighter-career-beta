@@ -33,7 +33,7 @@ import { getMmaCombatProfile, getMmaDomains, getMmaOverall, getMmaPopularitySpon
 import { getMmaBadgeDefinition, getMmaStyleBadge, getMmaStyleBadgeEffect } from './mmaBadges'
 import { applyMmaCountryTrainingBonus, getMmaCountrySpecialization, getMmaDestinationEffects, getMmaTeamFocusTrainingGains } from './mmaCountryTraining'
 import { applyMmaCoachTrainingBonus, canOfferMmaCoachTier, getMmaCoachBonuses, getMmaCoachBonusSummary, shouldStarCoachLeave } from './mmaCoaches'
-import { getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, getMmaLegacyAttributePoints } from './mmaEndgame'
+import { BOXING_GALA_LEGACY_THRESHOLD, getBoxingGalaAttributeGate, getDoubleUtcAttributeGate, getMmaLegacyAttributePoints, isPerfectLegacyRecord } from './mmaEndgame'
 
 const defaultProgressSaveKey = 'fighter-career-progress-v2'
 
@@ -3356,6 +3356,7 @@ function getLegacyResult(progress: CareerProgress, retirementAge: number) {
   if (winRate < 0.7 || losses > legendaryLossLimit) score = Math.min(score, 89)
   if (winRate < 0.65 || losses > 10) score = Math.min(score, 84)
   if (winRate < 0.55 || losses > 15) score = Math.min(score, 74)
+  if (utcChampion && stats.titleDefenses >= 1) score = Math.max(score, BOXING_GALA_LEGACY_THRESHOLD)
   const finishes = progress.record.kos + progress.record.submissions
   const legendPathPoints = (stats.titleDefenses >= 5 ? 6 : stats.titleDefenses >= 4 ? 4 : stats.titleDefenses >= 3 ? 2 : 0)
     + (winRate >= 0.9 ? 7 : winRate >= 0.86 ? 5 : winRate >= 0.82 ? 3 : 0)
@@ -3373,7 +3374,7 @@ function getLegacyResult(progress: CareerProgress, retirementAge: number) {
   ].filter((path): path is string => Boolean(path))
   const prospectLegendBoost = progress.badges?.includes(promisingProspectBadge) ? 2 : 0
   const ultimateRecordEligible = winRate >= .75 && losses <= 8
-  const perfectRecordEligible = winRate >= .8 && losses <= 7
+  const perfectRecordEligible = isPerfectLegacyRecord(wins, losses)
   const ultimateLegendEligible = utcChampion && stats.titleDefenses >= 2 && ultimateRecordEligible
   if (ultimateLegendEligible) score = Math.max(score, 97)
   if (score >= 97 && !ultimateLegendEligible) score = 96
@@ -3849,7 +3850,7 @@ function isBoxingCrossoverEligible(progress: CareerProgress, retirementAge: numb
   const stats = progress.careerStats
   const finishesAsUtcChampion = progress.activeLeagueTitle === 'utc' || progress.stageIndex === 8
   const wasUtcChampion = Boolean(stats && stats.belts.some((belt) => belt.includes('UTC')))
-  return finishesAsUtcChampion && wasUtcChampion && getLegacyResult(progress, retirementAge).score >= 97 && getBoxingGalaAttributeGate(progress.traits).eligible
+  return finishesAsUtcChampion && wasUtcChampion && getLegacyResult(progress, retirementAge).score >= BOXING_GALA_LEGACY_THRESHOLD && getBoxingGalaAttributeGate(progress.traits).eligible
 }
 
 function isWeightClassChallengeEligible(progress: CareerProgress, retirementAge: number) {
@@ -3860,7 +3861,6 @@ function isWeightClassChallengeEligible(progress: CareerProgress, retirementAge:
     && !progress.weightClassChallenge
     && stats
     && hasDefendedUtcTitle(progress)
-    && getLegacyResult(progress, retirementAge).score >= 98
     && getDoubleUtcAttributeGate(progress.traits).eligible,
   )
 }
